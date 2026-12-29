@@ -5,7 +5,6 @@ import {
   Copy,
   ExternalLink,
   Link2,
-  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import React, { useMemo, useState } from "react";
@@ -24,7 +23,10 @@ export function ClientLinkView({
 }: {
   project: Project;
   derived: DerivedProject;
-  onCreateLink: (questionDecisions: string[], includeSketches: boolean) => Promise<string>;
+  onCreateLink: (
+    questionDecisions: string[],
+    includeSketches: boolean
+  ) => Promise<string>;
   onRevokeLink: (linkId: string) => void;
   onClientSubmitAnswers: (
     linkId: string,
@@ -69,7 +71,7 @@ export function ClientLinkView({
     const origin =
       typeof window !== "undefined" ? window.location.origin : "";
     setLastRawUrl(`${origin}/c/${rawToken}`);
-    onToast("Private link created (14-day expiry)");
+    onToast("Link created");
   }
 
   async function copyText(text: string, id: string) {
@@ -84,7 +86,7 @@ export function ClientLinkView({
       ta.remove();
     }
     setCopiedId(id);
-    onToast("Link copied — share it on WhatsApp or email");
+    onToast("Link copied");
     setTimeout(() => setCopiedId(null), 1800);
   }
 
@@ -116,17 +118,15 @@ export function ClientLinkView({
     }
 
     return (
-      <div className="br-view-enter mx-auto w-full max-w-[1000px] px-5 py-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-2.5 text-xs text-[var(--text-soft)]">
-          <span>
-            Previewing the client&apos;s phone view — full request and notes stay hidden from them.
-          </span>
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-2 text-xs text-[var(--text-soft)]">
+          <span>Client view — original message and notes stay hidden.</span>
           <button
             type="button"
             onClick={() => setPreviewLinkId(null)}
             className="br-press br-btn-subtle rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--text)]"
           >
-            Back to freelancer view
+            Exit preview
           </button>
         </div>
 
@@ -138,7 +138,7 @@ export function ClientLinkView({
           onSubmit={(answers, traits) => {
             onClientSubmitAnswers(previewLink.id, answers, traits);
             setPreviewLinkId(null);
-            onToast("Client answers confirmed and merged into Review & Brief");
+            onToast("Confirmed by client");
           }}
         />
       </div>
@@ -146,49 +146,32 @@ export function ClientLinkView({
   }
 
   return (
-    <div className="br-view-enter mx-auto w-full max-w-[920px] space-y-6 px-5 py-7">
-      {/* Builder panel */}
+    <div className="space-y-5">
       <section className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--text)]">
-              Private client answer link
-            </h2>
-            <p className="mt-1 text-[13px] text-[var(--text-sec)]">
-              Opens on a phone with no account. Only the questions below and optional layout sketches are shared — your full notes never leave this device.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-well)] px-2.5 py-1 text-[11px] text-[var(--text-sec)]">
-            <ShieldCheck className="h-3.5 w-3.5 text-[var(--ok)]" strokeWidth={1.75} />
-            14-day expiry · hashed token
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[15px] font-medium text-[var(--text)]">
+            Share a private link
+          </h2>
+          <span className="text-xs text-[var(--text-dim)]">
+            No client login · 14-day expiry
           </span>
         </div>
 
-        {/* Select up to 5 open questions */}
-        <div className="mt-5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[13px] font-medium text-[var(--text)]">
-              Choose up to 5 open questions
-            </h3>
-            <span className="font-mono text-[11px] tabular-nums text-[var(--text-dim)]">
-              {selectedIds.length}/5 selected
-            </span>
-          </div>
-
-          {openDecisions.length === 0 ? (
-            <p className="mt-2 text-[13px] text-[var(--text-dim)]">
-              No open decisions left — you can still send the visual layout sketches below if needed.
-            </p>
-          ) : (
-            <ul className="mt-2.5 divide-y divide-[var(--border)] rounded-[9px] border border-[var(--border)] bg-[var(--bg-well)]">
+        {openDecisions.length > 0 && (
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-xs text-[var(--text-dim)]">
+              <span>Questions to include</span>
+              <span className="font-mono tabular-nums">{selectedIds.length}/5</span>
+            </div>
+            <ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
               {openDecisions.map((d) => {
                 const checked = selectedIds.includes(d.id);
                 const disabled = !checked && selectedIds.length >= 5;
                 return (
                   <li key={d.id}>
                     <label
-                      className={`flex cursor-pointer items-start gap-3 px-3.5 py-2.5 ${
-                        disabled ? "opacity-50" : ""
+                      className={`flex cursor-pointer items-center gap-3 py-2.5 ${
+                        disabled ? "opacity-45" : ""
                       }`}
                     >
                       <input
@@ -196,13 +179,13 @@ export function ClientLinkView({
                         checked={checked}
                         disabled={disabled}
                         onChange={() => toggleQuestion(d.id)}
-                        className="mt-1 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                        className="h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
                       />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13.5px] font-medium text-[var(--text)]">
+                      <span className="min-w-0 flex-1 text-[13.5px] text-[var(--text-soft)]">
+                        <span className="font-medium text-[var(--text)]">
                           {d.title}
                         </span>
-                        <span className="block text-xs text-[var(--text-sec)]">
+                        <span className="ml-2 text-xs text-[var(--text-dim)]">
                           {d.preparedQuestion}
                         </span>
                       </span>
@@ -211,38 +194,36 @@ export function ClientLinkView({
                 );
               })}
             </ul>
-          )}
-        </div>
+          </div>
+        )}
 
-        <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-[13px] text-[var(--text-soft)]">
+        <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-[13px] text-[var(--text-soft)]">
           <input
             type="checkbox"
             checked={includeSketches}
             onChange={(e) => setIncludeSketches(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)]"
+            className="h-4 w-4 rounded accent-[var(--accent)]"
           />
-          <span>
-            Include 3 visual layout sketches (client marks liked and disliked traits independently; never approves a whole sketch)
-          </span>
+          <span>Include 3 layout sketches (trait-by-trait like/avoid)</span>
         </label>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-          <p className="text-xs text-[var(--text-dim)]">
-            Local preview mode: links work inside this browser. Connecting Neon Postgres activates cross-device sharing.
-          </p>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-[var(--text-dim)]">
+            Local preview — works in this browser.
+          </span>
           <button
             type="button"
             onClick={handleGenerate}
             disabled={selectedIds.length === 0 && !includeSketches}
-            className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#08080a] disabled:cursor-not-allowed disabled:opacity-45"
+            className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#08080a] disabled:opacity-45"
           >
             <Link2 className="h-3.5 w-3.5" strokeWidth={2} />
-            Create client link
+            Create link
           </button>
         </div>
 
         {lastRawUrl && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--ok-border)] bg-[var(--ok-bg)] px-3.5 py-2.5 text-xs">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--ok-border)] bg-[var(--ok-bg)] px-3.5 py-2 text-xs">
             <span className="min-w-0 truncate font-mono text-[var(--text)]">
               {lastRawUrl}
             </span>
@@ -252,31 +233,21 @@ export function ClientLinkView({
               className="br-press br-btn-subtle inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--text)]"
             >
               {copiedId === "latest" ? (
-                <>
-                  <Check className="h-3 w-3" strokeWidth={2.25} />
-                  Copied
-                </>
+                <Check className="br-check-pop h-3 w-3" strokeWidth={2.25} />
               ) : (
-                <>
-                  <Copy className="h-3 w-3" strokeWidth={1.75} />
-                  Copy URL
-                </>
+                <Copy className="h-3 w-3" strokeWidth={1.75} />
               )}
+              {copiedId === "latest" ? "Copied" : "Copy"}
             </button>
           </div>
         )}
       </section>
 
-      {/* Active links table */}
-      <section className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-5">
-        <h3 className="text-[15px] font-medium text-[var(--text)]">
-          Active links ({activeLinks.length})
-        </h3>
-        {activeLinks.length === 0 ? (
-          <p className="mt-2 text-[13px] text-[var(--text-dim)]">
-            No private links created yet. Create one above to test the mobile read-back and visual sketch flow.
-          </p>
-        ) : (
+      {activeLinks.length > 0 && (
+        <section className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-5">
+          <h3 className="text-[14px] font-medium text-[var(--text)]">
+            Active links ({activeLinks.length})
+          </h3>
           <ul className="mt-3 divide-y divide-[var(--border)] border-y border-[var(--border)]">
             {activeLinks.map((link) => (
               <li
@@ -289,24 +260,17 @@ export function ClientLinkView({
                       /c/{link.tokenPreview}
                     </span>
                     <span className="text-xs text-[var(--text-dim)]">
-                      {link.questionDecisions.length} questions
-                      {link.includeSketches ? " · 3 sketches" : ""}
+                      {link.questionDecisions.length} Qs
+                      {link.includeSketches ? " · sketches" : ""}
                     </span>
                     {link.submittedAt && (
-                      <span
-                        className="rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
-                        style={{
-                          color: "var(--ok)",
-                          backgroundColor: "var(--ok-bg)",
-                          borderColor: "var(--ok-border)",
-                        }}
-                      >
+                      <span className="text-xs font-medium" style={{ color: "var(--ok)" }}>
                         Answered
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-xs text-[var(--text-dim)]">
-                    Expires {new Date(link.expiresAt).toLocaleDateString()} · Hash {link.tokenHash.slice(0, 12)}…
+                  <p className="text-xs text-[var(--text-dim)]">
+                    Expires {new Date(link.expiresAt).toLocaleDateString()}
                   </p>
                 </div>
 
@@ -317,13 +281,12 @@ export function ClientLinkView({
                     className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
                   >
                     <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    Open client view
+                    Preview client view
                   </button>
                   <button
                     type="button"
                     onClick={() => onRevokeLink(link.id)}
-                    aria-label="Delete link immediately"
-                    title="Revoke and delete link"
+                    aria-label="Delete link"
                     className="br-press br-btn-ghost rounded-[7px] p-1.5 text-[var(--text-dim)] hover:text-[var(--danger)]"
                   >
                     <Trash2 className="h-4 w-4" strokeWidth={1.75} />
@@ -332,40 +295,24 @@ export function ClientLinkView({
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
-      {/* Improvement 3 results: Visual choice traits (never whole-sketch approval) */}
-      <section className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-5">
-        <h3 className="text-[15px] font-medium text-[var(--text)]">
-          Visual traits captured
-        </h3>
-        <p className="mt-1 text-xs text-[var(--text-sec)]">
-          Only individually marked traits are saved here. Liking one detail never approves an entire layout sketch.
-        </p>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-[9px] border border-[var(--border)] bg-[var(--bg-well)] p-3.5">
-            <p className="text-xs font-medium" style={{ color: "var(--ok)" }}>
-              Liked traits ({derived.visualTraits.liked.length})
-            </p>
-            {derived.visualTraits.liked.length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--text-dim)]">
-                None marked yet. Open the client view above to try the 3 layout sketches.
+      {(derived.visualTraits.liked.length > 0 ||
+        derived.visualTraits.disliked.length > 0) && (
+        <section className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-5">
+          <h3 className="text-[14px] font-medium text-[var(--text)]">
+            Marked visual traits
+          </h3>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-[8px] bg-[var(--ok-bg)] p-3.5">
+              <p className="text-xs font-medium" style={{ color: "var(--ok)" }}>
+                Like ({derived.visualTraits.liked.length})
               </p>
-            ) : (
-              <ul className="mt-2 space-y-1.5 text-[13px] text-[var(--text-soft)]">
+              <ul className="mt-1.5 space-y-1 text-[13px] text-[var(--text-soft)]">
                 {derived.visualTraits.liked.map((t) => (
-                  <li
-                    key={`${t.sketchId}:${t.traitId}`}
-                    className="flex items-center justify-between gap-2"
-                  >
-                    <span>
-                      {t.label}{" "}
-                      <span className="text-xs text-[var(--text-dim)]">
-                        ({t.sketchName})
-                      </span>
-                    </span>
+                  <li key={`${t.sketchId}:${t.traitId}`} className="flex justify-between gap-2">
+                    <span>{t.label}</span>
                     <button
                       type="button"
                       onClick={() => onMarkTrait(t.sketchId, t.traitId, "neutral")}
@@ -376,30 +323,15 @@ export function ClientLinkView({
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
-
-          <div className="rounded-[9px] border border-[var(--border)] bg-[var(--bg-well)] p-3.5">
-            <p className="text-xs font-medium" style={{ color: "var(--danger)" }}>
-              Traits to avoid ({derived.visualTraits.disliked.length})
-            </p>
-            {derived.visualTraits.disliked.length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--text-dim)]">
-                None marked yet.
+            </div>
+            <div className="rounded-[8px] bg-[var(--danger-bg)] p-3.5">
+              <p className="text-xs font-medium" style={{ color: "var(--danger)" }}>
+                Avoid ({derived.visualTraits.disliked.length})
               </p>
-            ) : (
-              <ul className="mt-2 space-y-1.5 text-[13px] text-[var(--text-soft)]">
+              <ul className="mt-1.5 space-y-1 text-[13px] text-[var(--text-soft)]">
                 {derived.visualTraits.disliked.map((t) => (
-                  <li
-                    key={`${t.sketchId}:${t.traitId}`}
-                    className="flex items-center justify-between gap-2"
-                  >
-                    <span>
-                      {t.label}{" "}
-                      <span className="text-xs text-[var(--text-dim)]">
-                        ({t.sketchName})
-                      </span>
-                    </span>
+                  <li key={`${t.sketchId}:${t.traitId}`} className="flex justify-between gap-2">
+                    <span>{t.label}</span>
                     <button
                       type="button"
                       onClick={() => onMarkTrait(t.sketchId, t.traitId, "neutral")}
@@ -410,10 +342,10 @@ export function ClientLinkView({
                   </li>
                 ))}
               </ul>
-            )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

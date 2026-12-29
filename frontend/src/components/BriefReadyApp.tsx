@@ -2,12 +2,11 @@
 
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   ChevronDown,
   FileText,
   FolderPlus,
-  Link2,
-  MessageSquarePlus,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -40,16 +39,15 @@ import {
   makeId,
   saveWorkspace,
 } from "@/lib/storage";
+import { AskClientView } from "./AskClientView";
 import { BrandMark } from "./BrandMark";
 import { BriefView } from "./BriefView";
-import { ClientLinkView } from "./ClientLinkView";
-import { FollowUpView } from "./FollowUpView";
 import { IntakeComposer } from "./IntakeComposer";
-import { QuestionsPanel } from "./QuestionsPanel";
 import { SourceTranscript } from "./SourceTranscript";
 import { VerificationLedger } from "./VerificationLedger";
 
-type TabKey = "review" | "brief" | "followup" | "client_link";
+type StepKey = "review" | "ask" | "brief";
+const STEP_ORDER: Record<StepKey, number> = { review: 0, ask: 1, brief: 2 };
 
 const EMPTY_STORE: WorkspaceStore = {
   version: 1,
@@ -71,14 +69,26 @@ export function BriefReadyApp() {
   const [corruptedRaw, setCorruptedRaw] = useState<string | null>(() =>
     typeof window !== "undefined" ? loadWorkspace().corruptedRaw : null
   );
-  const [tab, setTab] = useState<TabKey>("review");
+  const [step, setStep] = useState<StepKey>("review");
+  const [stepDir, setStepDir] = useState<"forward" | "back">("forward");
+  const [askMode, setAskMode] = useState<"message" | "link" | "followup">("message");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [activeDecisionId, setActiveDecisionId] = useState<string | null>(null);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Sliding active pill measurement for desktop 3-step nav
+  const navRef = useRef<HTMLElement>(null);
+  const tabRefs = useRef<Record<StepKey, HTMLButtonElement | null>>({
+    review: null,
+    ask: null,
+    brief: null,
+  });
+  const [pill, setPill] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
 
   useEffect(() => {
     if (!hydrated) return;
@@ -98,12 +108,11 @@ export function BriefReadyApp() {
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
+    toastTimer.current = setTimeout(() => setToast(null), 2100);
   }, []);
 
   const activeProject = useMemo(
-    () =>
-      store.projects.find((p) => p.id === store.activeProjectId) ?? null,
+    () => store.projects.find((p) => p.id === store.activeProjectId) ?? null,
     [store]
   );
 
@@ -111,6 +120,25 @@ export function BriefReadyApp() {
     () => (activeProject ? deriveProject(activeProject) : null),
     [activeProject]
   );
+
+  // Update sliding pill position whenever active step or project changes
+  useEffect(() => {
+    if (!activeProject) return;
+    const btn = tabRefs.current[step];
+    const container = navRef.current;
+    if (!btn || !container) return;
+    const cRect = container.getBoundingClientRect();
+    const bRect = btn.getBoundingClientRect();
+    setPill({ x: bRect.left - cRect.left, w: bRect.width });
+  }, [step, activeProject, derived?.openConflicts.length]);
+
+  function goToStep(next: StepKey, modeOverride?: "message" | "link" | "followup") {
+    if (modeOverride) setAskMode(modeOverride);
+    if (next !== step) {
+      setStepDir(STEP_ORDER[next] > STEP_ORDER[step] ? "forward" : "back");
+      setStep(next);
+    }
+  }
 
   function updateActiveProject(updater: (p: Project) => Project) {
     setStore((prev) => ({
@@ -149,29 +177,21 @@ export function BriefReadyApp() {
         () => makeId("f")
       );
 
-      const newProj: Project = {
-        ...base,
-        messages: [msg],
-        findings: stored,
-      };
-
+      const newProj: Project = { ...base, messages: [msg], findings: stored };
       setStore((prev) => ({
         version: 1,
         activeProjectId: newProj.id,
         projects: [newProj, ...prev.projects],
       }));
-      setTab("review");
+      setStep("review");
+      setStepDir("forward");
       setIsAnalyzing(false);
       setActiveDecisionId(null);
       setActiveFindingId(null);
 
-      if (options.manualMode) {
-        showToast("Opened in manual mode — vague words highlighted");
-      } else if (discardedCount > 0) {
-        showToast(`Analysed (${discardedCount} unverified phrase dropped)`);
-      } else {
-        showToast("Request checked with 6 deterministic rules");
-      }
+      if (options.manualMode) showToast("Manual mode ready");
+      else if (discardedCount > 0) showToast(`Checked (${discardedCount} dropped)`);
+      else showToast("Request checked");
     }, delay);
   }
 
@@ -180,15 +200,13 @@ export function BriefReadyApp() {
     const msg: Message = {
       id: makeId("msg"),
       kind: "initial",
-      label: "Initial request (saved sample)",
+      label: "Initial request (sample)",
       rawText: sample.text,
       createdAt: new Date().toISOString(),
       analyzedMode: "local_demo",
     };
     const extracted = extractFindingsLocally(sample.text);
-    const { stored } = ingestFindingInputs(extracted, msg, "ai", () =>
-      makeId("f")
-    );
+    const { stored } = ingestFindingInputs(extracted, msg, "ai", () => makeId("f"));
     const newProj: Project = {
       ...base,
       isSample: true,
@@ -201,10 +219,11 @@ export function BriefReadyApp() {
       activeProjectId: newProj.id,
       projects: [newProj, ...prev.projects],
     }));
-    setTab("review");
+    setStep("review");
+    setStepDir("forward");
     setActiveDecisionId(null);
     setActiveFindingId(null);
-    showToast(`Loaded sample: ${sample.title}`);
+    showToast(`Loaded: ${sample.title}`);
   }
 
   async function handleImportFile(file: File) {
@@ -214,13 +233,13 @@ export function BriefReadyApp() {
       const result = WorkspaceStoreSchema.safeParse(parsed);
       if (result.success) {
         setStore(result.data);
-        setTab("review");
-        showToast("Workspace imported");
+        setStep("review");
+        showToast("Project imported");
         return;
       }
-      showToast("File doesn't match BriefReady format");
+      showToast("Invalid BriefReady file");
     } catch {
-      showToast("Could not read JSON file");
+      showToast("Could not read file");
     }
   }
 
@@ -240,12 +259,12 @@ export function BriefReadyApp() {
       `briefready-${safeName || "project"}.json`,
       JSON.stringify(single, null, 2)
     );
-    showToast("Exported project JSON");
+    showToast("Exported JSON");
   }
 
   function handleNewProject() {
     setStore((prev) => ({ ...prev, activeProjectId: null }));
-    setTab("review");
+    setStep("review");
     setMenuOpen(false);
     setActiveDecisionId(null);
     setActiveFindingId(null);
@@ -257,9 +276,7 @@ export function BriefReadyApp() {
       return {
         version: 1,
         activeProjectId:
-          prev.activeProjectId === projectId
-            ? next[0]?.id ?? null
-            : prev.activeProjectId,
+          prev.activeProjectId === projectId ? next[0]?.id ?? null : prev.activeProjectId,
         projects: next,
       };
     });
@@ -275,7 +292,6 @@ export function BriefReadyApp() {
       if (!el) return;
       el.scrollIntoView({ behavior: "smooth", block: "center" });
       el.classList.remove("br-jump-pulse");
-      // Force reflow once to restart highlight pulse cleanly
       void (el as HTMLElement).offsetWidth;
       el.classList.add("br-jump-pulse");
     };
@@ -309,47 +325,32 @@ export function BriefReadyApp() {
       () => makeId("f")
     );
     if (stored.length === 0) {
-      showToast("Select whole words inside one line to tag");
+      showToast("Select whole words inside one line");
       return;
     }
-    updateActiveProject((p) => ({
-      ...p,
-      findings: [...p.findings, ...stored],
-    }));
-    showToast("Added phrase — marked Added by you");
+    updateActiveProject((p) => ({ ...p, findings: [...p.findings, ...stored] }));
+    showToast("Added by you");
   }
 
-  function handleAddFollowUp(
-    rawText: string,
-    kind: "follow_up" | "call_notes"
-  ) {
+  function handleAddFollowUp(rawText: string, kind: "follow_up" | "call_notes") {
     if (!activeProject) return;
     const idx = activeProject.messages.length + 1;
     const msg: Message = {
       id: makeId("msg"),
       kind,
-      label:
-        kind === "call_notes"
-          ? `Call notes #${idx}`
-          : `Follow-up #${idx}`,
+      label: kind === "call_notes" ? `Call notes #${idx}` : `Follow-up #${idx}`,
       rawText,
       createdAt: new Date().toISOString(),
       analyzedMode: "local_demo",
     };
     const extracted = extractFindingsLocally(rawText);
-    const { stored } = ingestFindingInputs(extracted, msg, "ai", () =>
-      makeId("f")
-    );
+    const { stored } = ingestFindingInputs(extracted, msg, "ai", () => makeId("f"));
     updateActiveProject((p) => ({
       ...p,
       messages: [...p.messages, msg],
       findings: [...p.findings, ...stored],
     }));
-    showToast(
-      stored.length > 0
-        ? `Merged ${stored.length} new ${stored.length === 1 ? "phrase" : "phrases"} — earlier wording preserved`
-        : "Follow-up saved — tag any phrase manually in Review"
-    );
+    showToast(stored.length > 0 ? `Merged ${stored.length} phrases` : "Saved follow-up");
   }
 
   function handleResolveConflict(
@@ -383,7 +384,7 @@ export function BriefReadyApp() {
         },
       ],
     }));
-    showToast("Conflict updated — superseded quote stays in history");
+    showToast("Conflict updated");
   }
 
   async function handleCreateClientLink(
@@ -453,26 +454,25 @@ export function BriefReadyApp() {
     });
   }
 
-  const tabs: Array<{ key: TabKey; label: string; badge?: number }> = activeProject && derived
-    ? [
-        { key: "review", label: "Review" },
-        { key: "brief", label: "Brief" },
-        {
-          key: "followup",
-          label: "Follow-up & call",
-          badge: derived.openConflicts.length || undefined,
-        },
-        { key: "client_link", label: "Client link" },
-      ]
-    : [];
+  const steps: Array<{ key: StepKey; label: string; badge?: number }> = [
+    { key: "review", label: "Review" },
+    {
+      key: "ask",
+      label: "Ask client",
+      badge: derived?.openConflicts.length || undefined,
+    },
+    { key: "brief", label: "Brief" },
+  ];
+
+  const slideClass = stepDir === "forward" ? "br-slide-forward" : "br-slide-back";
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg)]">
-      {/* Compact single-row workspace bar */}
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-[var(--bg)]">
+      {/* Feather-light 3-step workspace bar */}
       <header className="br-no-print sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-[54px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-5">
+        <div className="mx-auto flex h-[52px] max-w-[1400px] items-center justify-between gap-2 px-4 sm:px-5">
           {/* Left: brand + project switcher */}
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={handleNewProject}
@@ -489,18 +489,21 @@ export function BriefReadyApp() {
                   onClick={() => setMenuOpen((o) => !o)}
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
-                  className="br-press br-btn-subtle inline-flex max-w-[132px] items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-soft)] sm:max-w-[260px]"
+                  className="br-press br-btn-subtle inline-flex max-w-[130px] items-center gap-1 rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs font-medium text-[var(--text-soft)] sm:max-w-[240px] sm:px-2.5"
                 >
                   <span className="truncate">
                     {activeProject?.title ?? "New request"}
                   </span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-dim)]" strokeWidth={1.75} />
+                  <ChevronDown
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--text-dim)]"
+                    strokeWidth={1.75}
+                  />
                 </button>
 
                 <div
                   role="menu"
                   data-open={menuOpen}
-                  className="br-popover absolute left-0 top-[calc(100%+6px)] z-50 w-[280px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
+                  className="br-popover absolute left-0 top-[calc(100%+6px)] z-50 w-[264px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
                   style={{ transformOrigin: "top left" }}
                 >
                   <button
@@ -528,14 +531,20 @@ export function BriefReadyApp() {
                               activeProjectId: p.id,
                             }));
                             setMenuOpen(false);
-                            setTab("review");
+                            setStep("review");
                           }}
                           className="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-2 text-left text-xs text-[var(--text-soft)]"
                         >
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-dim)]" strokeWidth={1.75} />
+                          <FileText
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--text-dim)]"
+                            strokeWidth={1.75}
+                          />
                           <span className="truncate">{p.title}</span>
                           {p.id === activeProject?.id && (
-                            <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={2} />
+                            <Check
+                              className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                              strokeWidth={2}
+                            />
                           )}
                         </button>
                         <button
@@ -554,31 +563,41 @@ export function BriefReadyApp() {
             )}
           </div>
 
-          {/* Center: 4-view tab switch (only when a project is active) */}
+          {/* Center: 3-step guided nav with GPU sliding pill indicator */}
           {activeProject && (
             <nav
-              aria-label="Workspace views"
-              className="hidden items-center gap-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5 md:flex"
+              ref={navRef}
+              aria-label="Workflow steps"
+              className="relative hidden items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5 md:flex"
             >
-              {tabs.map((t) => {
-                const active = tab === t.key;
+              {pill.w > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="br-tab-indicator pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)]"
+                  style={{
+                    width: `${pill.w}px`,
+                    transform: `translateX(${pill.x}px)`,
+                  }}
+                />
+              )}
+              {steps.map((s) => {
+                const active = step === s.key;
                 return (
                   <button
-                    key={t.key}
+                    key={s.key}
+                    ref={(el) => {
+                      tabRefs.current[s.key] = el;
+                    }}
                     type="button"
-                    onClick={() => setTab(t.key)}
-                    aria-current={active ? "page" : undefined}
-                    className="br-press inline-flex items-center gap-1.5 rounded-[6px] px-3 py-1.5 text-xs font-medium whitespace-nowrap"
+                    onClick={() => goToStep(s.key)}
+                    aria-current={active ? "step" : undefined}
+                    className="relative z-10 inline-flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150"
                     style={{
-                      backgroundColor: active ? "var(--surface)" : "transparent",
                       color: active ? "var(--text)" : "var(--text-sec)",
-                      boxShadow: active
-                        ? "inset 0 0 0 1px var(--border-strong)"
-                        : "none",
                     }}
                   >
-                    {t.label}
-                    {t.badge !== undefined && (
+                    <span>{s.label}</span>
+                    {s.badge !== undefined && (
                       <span
                         className="rounded-full px-1.5 font-mono text-[10px] tabular-nums"
                         style={{
@@ -586,7 +605,7 @@ export function BriefReadyApp() {
                           color: "var(--danger)",
                         }}
                       >
-                        {t.badge}
+                        {s.badge}
                       </span>
                     )}
                   </button>
@@ -595,14 +614,12 @@ export function BriefReadyApp() {
             </nav>
           )}
 
-          {/* Right: single honest readiness pill */}
-          <div className="flex shrink-0 items-center gap-2">
-            {derived ? (
+          {/* Right: quiet readiness badge only when active */}
+          <div className="flex shrink-0 items-center">
+            {derived && (
               <button
                 type="button"
-                onClick={() =>
-                  setTab(derived.openConflicts.length > 0 ? "followup" : "brief")
-                }
+                onClick={() => goToStep(derived.readyToQuote ? "brief" : "ask")}
                 className="br-press inline-flex items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-xs font-medium whitespace-nowrap"
                 style={{
                   color: derived.readyToQuote ? "var(--ok)" : "var(--warn)",
@@ -626,35 +643,31 @@ export function BriefReadyApp() {
                     : `${derived.readinessBlockers.length} open`}
                 </span>
               </button>
-            ) : (
-              <span className="text-xs text-[var(--text-dim)]">
-                Local workspace
-              </span>
             )}
           </div>
         </div>
 
-        {/* Mobile tab strip */}
+        {/* Mobile 3-step bar */}
         {activeProject && (
           <nav
-            aria-label="Workspace views"
-            className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border)] px-4 py-1.5 md:hidden"
+            aria-label="Workflow steps"
+            className="grid grid-cols-3 gap-1 border-t border-[var(--border)] px-3 py-1.5 md:hidden"
           >
-            {tabs.map((t) => {
-              const active = tab === t.key;
+            {steps.map((s) => {
+              const active = step === s.key;
               return (
                 <button
-                  key={t.key}
+                  key={s.key}
                   type="button"
-                  onClick={() => setTab(t.key)}
-                  className="br-press shrink-0 rounded-[6px] px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
+                  onClick={() => goToStep(s.key)}
+                  className="br-press rounded-[6px] px-2 py-1.5 text-center text-xs font-medium whitespace-nowrap"
                   style={{
                     backgroundColor: active ? "var(--surface)" : "transparent",
                     color: active ? "var(--text)" : "var(--text-sec)",
                   }}
                 >
-                  {t.label}
-                  {t.badge ? ` (${t.badge})` : ""}
+                  {s.label}
+                  {s.badge ? ` (${s.badge})` : ""}
                 </button>
               );
             })}
@@ -662,13 +675,12 @@ export function BriefReadyApp() {
         )}
       </header>
 
-      {/* Main body */}
       <main className="flex-1">
         {!hydrated ? (
-          <div className="mx-auto max-w-[820px] px-5 pt-14">
-            <div className="h-8 w-64 rounded-[8px] bg-[var(--surface)]" />
-            <div className="mt-3 h-4 w-96 max-w-full rounded-[6px] bg-[var(--bg-panel)]" />
-            <div className="mt-7 h-48 w-full rounded-[12px] border border-[var(--border)] bg-[var(--bg-well)]" />
+          <div className="mx-auto max-w-[760px] px-5 pt-16">
+            <div className="h-8 w-56 rounded-[8px] bg-[var(--surface)]" />
+            <div className="mt-3 h-4 w-80 max-w-full rounded-[6px] bg-[var(--bg-panel)]" />
+            <div className="mt-7 h-44 w-full rounded-[12px] border border-[var(--border)] bg-[var(--bg-well)]" />
           </div>
         ) : !activeProject || !derived ? (
           <IntakeComposer
@@ -684,36 +696,51 @@ export function BriefReadyApp() {
             }}
             onDismissCorrupted={() => setCorruptedRaw(null)}
           />
-        ) : tab === "review" ? (
-          <div className="br-view-enter mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-5">
-            {activeProject.isSample && (
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--bg-rail)] px-3.5 py-2 text-xs text-[var(--text-sec)]">
-                <span>
-                  Sample request ({activeProject.sampleLabel}) — analysed locally with the same 6 rules.
+        ) : step === "review" ? (
+          <div
+            key="review"
+            className={`${slideClass} mx-auto w-full max-w-[1400px] px-4 py-5 sm:px-5`}
+          >
+            {/* Single calm summary strip + ONE clear next action */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[13.5px] text-[var(--text-sec)]">
+                <span className="font-medium text-[var(--text)]">
+                  {derived.counts.confirmed} confirmed
                 </span>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setTab("followup")}
-                    className="inline-flex items-center gap-1 font-medium text-[var(--accent-light)] hover:underline"
-                  >
-                    <MessageSquarePlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    Try follow-up merge
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab("client_link")}
-                    className="inline-flex items-center gap-1 font-medium text-[var(--text-soft)] hover:underline"
-                  >
-                    <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    Try client link
-                  </button>
-                </div>
-              </div>
-            )}
+                {" · "}
+                {derived.counts.unclear} unclear
+                {" · "}
+                {derived.counts.missing} missing
+                {derived.counts.conflicts > 0 && (
+                  <>
+                    {" · "}
+                    <span style={{ color: "var(--danger)" }}>
+                      {derived.counts.conflicts}{" "}
+                      {derived.counts.conflicts === 1 ? "conflict" : "conflicts"}
+                    </span>
+                  </>
+                )}
+              </p>
 
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(320px,42%)_minmax(0,58%)] lg:items-start">
-              <div className="min-w-0 space-y-4 lg:sticky lg:top-[70px] lg:max-h-[calc(100vh-88px)] lg:overflow-y-auto">
+              <button
+                type="button"
+                onClick={() =>
+                  goToStep(
+                    derived.readyToQuote ? "brief" : "ask",
+                    derived.topQuestions.length > 0 ? "message" : "followup"
+                  )
+                }
+                className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[#08080a]"
+              >
+                {derived.readyToQuote
+                  ? "Next: Brief"
+                  : `Next: Ask client (${derived.topQuestions.length})`}
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(300px,42%)_minmax(0,58%)] lg:items-start">
+              <div className="min-w-0 lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-88px)] lg:overflow-y-auto">
                 <SourceTranscript
                   messages={activeProject.messages}
                   derived={derived}
@@ -722,11 +749,6 @@ export function BriefReadyApp() {
                   activeFindingId={activeFindingId}
                   onSelectFinding={handleJumpToFinding}
                   onAddManualFinding={handleAddManualFinding}
-                />
-                <QuestionsPanel
-                  derived={derived}
-                  onCopySuccess={showToast}
-                  onOpenClientLink={() => setTab("client_link")}
                 />
               </div>
 
@@ -754,9 +776,9 @@ export function BriefReadyApp() {
                   }));
                   showToast(
                     status === "confirmed"
-                      ? "Confirmed — marked Added by you"
+                      ? "Saved as Added by you"
                       : status === "ruled_out"
-                        ? "Moved to Out of scope / Exclusions"
+                        ? "Moved to Out of scope"
                         : "Marked unclear"
                   );
                 }}
@@ -790,130 +812,126 @@ export function BriefReadyApp() {
                       },
                     ],
                   }));
-                  showToast(`Added decision: ${title}`);
+                  showToast(`Added ${title}`);
                 }}
               />
             </div>
           </div>
-        ) : tab === "brief" ? (
-          <BriefView
-            project={activeProject}
-            derived={derived}
-            onEditBriefLine={(decision, text) =>
-              updateActiveProject((p) => ({
-                ...p,
-                choices: [
-                  ...p.choices,
-                  {
-                    id: makeId("ch"),
-                    type: "edit_brief_line",
-                    decision,
-                    text,
-                    createdAt: new Date().toISOString(),
-                  },
-                ],
-              }))
-            }
-            onToggleChecklist={(itemId, checked) =>
-              updateActiveProject((p) => ({
-                ...p,
-                choices: [
-                  ...p.choices,
-                  {
-                    id: makeId("ch"),
-                    type: "toggle_checklist",
-                    itemId,
-                    checked,
-                    createdAt: new Date().toISOString(),
-                  },
-                ],
-              }))
-            }
-            onAddChecklistItem={(label) =>
-              updateActiveProject((p) => ({
-                ...p,
-                choices: [
-                  ...p.choices,
-                  {
-                    id: makeId("ch"),
-                    type: "add_checklist_item",
-                    itemId: makeId("chk"),
-                    label,
-                    createdAt: new Date().toISOString(),
-                  },
-                ],
-              }))
-            }
-            onExportJson={handleExportActive}
-            onOpenClientLink={() => setTab("client_link")}
-            onToast={showToast}
-          />
-        ) : tab === "followup" ? (
-          <FollowUpView
-            project={activeProject}
-            derived={derived}
-            onAddFollowUp={handleAddFollowUp}
-            onResolveConflict={handleResolveConflict}
-          />
+        ) : step === "ask" ? (
+          <div key="ask" className={slideClass}>
+            <AskClientView
+              project={activeProject}
+              derived={derived}
+              initialMode={askMode}
+              onBackToReview={() => goToStep("review")}
+              onGoToBrief={() => goToStep("brief")}
+              onAddFollowUp={handleAddFollowUp}
+              onResolveConflict={handleResolveConflict}
+              onCreateLink={handleCreateClientLink}
+              onRevokeLink={(linkId) => {
+                updateActiveProject((p) => ({
+                  ...p,
+                  clientLinks: p.clientLinks.map((l) =>
+                    l.id === linkId
+                      ? { ...l, revokedAt: new Date().toISOString() }
+                      : l
+                  ),
+                }));
+                showToast("Link deleted");
+              }}
+              onClientSubmitAnswers={handleClientSubmitAnswers}
+              onMarkTrait={(sketchId, traitId, stance) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  choices: [
+                    ...p.choices,
+                    {
+                      id: makeId("ch"),
+                      type: "visual_trait_mark",
+                      sketchId,
+                      traitId,
+                      stance,
+                      actor: "freelancer",
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+                }))
+              }
+              onToast={showToast}
+            />
+          </div>
         ) : (
-          <ClientLinkView
-            project={activeProject}
-            derived={derived}
-            onCreateLink={handleCreateClientLink}
-            onRevokeLink={(linkId) => {
-              updateActiveProject((p) => ({
-                ...p,
-                clientLinks: p.clientLinks.map((l) =>
-                  l.id === linkId
-                    ? { ...l, revokedAt: new Date().toISOString() }
-                    : l
-                ),
-              }));
-              showToast("Client link deleted");
-            }}
-            onClientSubmitAnswers={handleClientSubmitAnswers}
-            onMarkTrait={(sketchId, traitId, stance) =>
-              updateActiveProject((p) => ({
-                ...p,
-                choices: [
-                  ...p.choices,
-                  {
-                    id: makeId("ch"),
-                    type: "visual_trait_mark",
-                    sketchId,
-                    traitId,
-                    stance,
-                    actor: "freelancer",
-                    createdAt: new Date().toISOString(),
-                  },
-                ],
-              }))
-            }
-            onToast={showToast}
-          />
+          <div key="brief" className={slideClass}>
+            <BriefView
+              project={activeProject}
+              derived={derived}
+              onEditBriefLine={(decision, text) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  choices: [
+                    ...p.choices,
+                    {
+                      id: makeId("ch"),
+                      type: "edit_brief_line",
+                      decision,
+                      text,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+                }))
+              }
+              onToggleChecklist={(itemId, checked) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  choices: [
+                    ...p.choices,
+                    {
+                      id: makeId("ch"),
+                      type: "toggle_checklist",
+                      itemId,
+                      checked,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+                }))
+              }
+              onAddChecklistItem={(label) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  choices: [
+                    ...p.choices,
+                    {
+                      id: makeId("ch"),
+                      type: "add_checklist_item",
+                      itemId: makeId("chk"),
+                      label,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+                }))
+              }
+              onExportJson={handleExportActive}
+              onOpenAsk={() => goToStep("ask", "message")}
+              onToast={showToast}
+            />
+          </div>
         )}
       </main>
 
-      {/* Honest minimal footer */}
       <footer className="br-no-print border-t border-[var(--border)] bg-[var(--bg-rail)]">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs text-[var(--text-dim)]">
-          <span>
-            BriefReady — AI only finds phrases; code checks every label.
-          </span>
-          <span>
-            Team arewe · CodePulse 48 Round 2 prototype (local-first mode)
-          </span>
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-xs text-[var(--text-dim)]">
+          <span>AI finds phrases. Code checks every label.</span>
+          <span>BriefReady · Team arewe</span>
         </div>
       </footer>
 
-      {/* Confirmation toast */}
       <div
         role="status"
         aria-live="polite"
         data-open={Boolean(toast)}
-        className="br-toast br-no-print fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--text)] shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+        className="br-toast br-no-print fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-medium text-[var(--text)] shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
       >
-        <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" strokeWidth={2} />
+        <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ok)]" strokeWidth={2.25} />
         <span>{toast}</span>
       </div>
     </div>

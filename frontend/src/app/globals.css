@@ -217,21 +217,29 @@ select {
   visibility: visible;
 }
 
-/* Subtle highlight pulse when jumping between transcript and decision row */
-@keyframes brPulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(198, 166, 100, 0.45);
+/* Directional view swaps (choreograph Step 5: forward enters right, back enters left) */
+@keyframes brSlideForward {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
   }
-  100% {
-    box-shadow: 0 0 0 6px rgba(198, 166, 100, 0);
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 
-.br-jump-pulse {
-  animation: brPulse 520ms var(--ease-out);
+@keyframes brSlideBack {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
-/* View swap crossfade — concise, state-conveying */
 @keyframes brViewEnter {
   from {
     opacity: 0;
@@ -243,37 +251,86 @@ select {
   }
 }
 
+@keyframes brCheckPop {
+  0% {
+    transform: scale(0.9);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 .br-view-enter {
   animation: brViewEnter 190ms var(--ease-out) both;
 }
 
+.br-slide-forward {
+  animation: brSlideForward 200ms var(--ease-out) both;
+}
+
+.br-slide-back {
+  animation: brSlideBack 200ms var(--ease-out) both;
+}
+
+.br-check-pop {
+  animation: brCheckPop 160ms var(--ease-out) both;
+}
+
+/* Tab indicator using transform (GPU-composited, zero layout thrash) */
+.br-tab-indicator {
+  transition:
+    transform 220ms var(--ease-in-out),
+    width 220ms var(--ease-in-out);
+  will-change: transform;
+}
+
+/* Step progress fill using scaleX only (GPU-composited) */
+.br-progress-fill {
+  transform-origin: left center;
+  transition: transform 240ms var(--ease-out);
+}
+
+/* Subtle highlight pulse when jumping between transcript and decision row */
+@keyframes brPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(198, 166, 100, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(198, 166, 100, 0);
+  }
+}
+
+.br-jump-pulse {
+  animation: brPulse 500ms var(--ease-out);
+}
+
 /* Source inline highlights */
 .br-hl-confirmed {
-  background-color: rgba(0, 187, 127, 0.16);
-  box-shadow: inset 0 -1.5px 0 rgba(94, 233, 181, 0.55);
+  background-color: rgba(0, 187, 127, 0.14);
+  box-shadow: inset 0 -1.5px 0 rgba(94, 233, 181, 0.5);
   border-radius: 3px;
   padding: 1px 2px;
   transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 .br-hl-unclear {
-  background-color: rgba(198, 166, 100, 0.18);
-  box-shadow: inset 0 -1.5px 0 rgba(216, 190, 126, 0.65);
+  background-color: rgba(198, 166, 100, 0.16);
+  box-shadow: inset 0 -1.5px 0 rgba(216, 190, 126, 0.6);
   border-radius: 3px;
   padding: 1px 2px;
   transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 .br-hl-conflict {
-  background-color: rgba(251, 44, 54, 0.18);
-  box-shadow: inset 0 -1.5px 0 rgba(255, 101, 104, 0.72);
+  background-color: rgba(251, 44, 54, 0.17);
+  box-shadow: inset 0 -1.5px 0 rgba(255, 101, 104, 0.7);
   border-radius: 3px;
   padding: 1px 2px;
   transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 .br-hl-ruled_out {
-  background-color: rgba(201, 203, 209, 0.12);
+  background-color: rgba(201, 203, 209, 0.1);
   text-decoration: line-through;
   text-decoration-color: rgba(201, 203, 209, 0.65);
   border-radius: 3px;
@@ -299,7 +356,12 @@ select {
   .br-popover,
   .br-toast,
   .br-view-enter,
-  .br-jump-pulse {
+  .br-slide-forward,
+  .br-slide-back,
+  .br-check-pop,
+  .br-jump-pulse,
+  .br-tab-indicator,
+  .br-progress-fill {
     animation-name: brFadeOnly !important;
     animation-duration: 140ms !important;
     transition-property: opacity, background-color, border-color, color, visibility !important;
