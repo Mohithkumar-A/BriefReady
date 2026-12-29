@@ -1,0 +1,352 @@
+@import "tailwindcss";
+
+:root {
+  /* Palette extracted directly from trexdevs.nyva.dev */
+  --swatch-black-900: #050507;
+  --swatch-black-800: #0b0b0d;
+  --swatch-black-700: #131316;
+  --swatch-black-400: #08080a;
+  --swatch-black-350: #0f0f11;
+  --swatch-black-300: #2c2e33;
+  --swatch-black-200: #3f4147;
+  --swatch-black-100: #888a91;
+  --swatch-black-50: #a6a8ad;
+  --swatch-card-bg: #161619;
+  --swatch-platinum: #c9cbd1;
+  --swatch-beige-100: #e5e4e2;
+  --swatch-white: #f5f5f4;
+  --swatch-amber-400: #d8be7e;
+  --swatch-amber-500: #c6a664;
+  --swatch-amber-600: #b0904a;
+
+  /* Semantic roles */
+  --bg: var(--swatch-black-400);
+  --bg-rail: var(--swatch-black-800);
+  --bg-well: var(--swatch-black-350);
+  --bg-panel: var(--swatch-black-700);
+  --surface: var(--swatch-card-bg);
+  --surface-hover: #1c1c20;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-solid: var(--swatch-black-300);
+
+  --text: var(--swatch-white);
+  --text-soft: var(--swatch-beige-100);
+  --text-sec: var(--swatch-black-50);
+  --text-dim: var(--swatch-black-100);
+
+  --accent: var(--swatch-amber-500);
+  --accent-light: var(--swatch-amber-400);
+  --accent-deep: var(--swatch-amber-600);
+  --accent-soft: rgba(198, 166, 100, 0.13);
+  --accent-ring: rgba(198, 166, 100, 0.45);
+
+  /* Semantic requirement status colors (high contrast on #08080a / #161619) */
+  --ok: #5ee9b5;
+  --ok-strong: #00bb7f;
+  --ok-bg: rgba(0, 187, 127, 0.12);
+  --ok-border: rgba(94, 233, 181, 0.28);
+
+  --warn: #d8be7e;
+  --warn-strong: #c6a664;
+  --warn-bg: rgba(198, 166, 100, 0.13);
+  --warn-border: rgba(216, 190, 126, 0.34);
+
+  --danger: #ff8c8f;
+  --danger-strong: #fb2c36;
+  --danger-bg: rgba(251, 44, 54, 0.11);
+  --danger-border: rgba(255, 101, 104, 0.32);
+
+  --muted-status: #c9cbd1;
+  --muted-status-bg: rgba(201, 203, 209, 0.08);
+  --muted-status-border: rgba(201, 203, 209, 0.22);
+
+  /* Motion tokens (Emil Kowalski's UI curves) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-accent: var(--accent);
+  --color-text: var(--text);
+  --font-sans: var(--font-geist-sans), "Geist", system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
+}
+
+html {
+  color-scheme: dark;
+  background-color: var(--bg);
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+
+::selection {
+  background: rgba(198, 166, 100, 0.32);
+  color: #f5f5f4;
+}
+
+input,
+textarea,
+select {
+  caret-color: var(--accent);
+}
+
+/* Subtle themed scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-rail);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--swatch-black-300);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--swatch-black-200);
+}
+
+/* Keyboard focus ring */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Tactile button feedback (Emil recipe: scale 0.97, 160ms ease-out) */
+.br-press {
+  transition:
+    transform 160ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.br-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .br-row-hover:hover {
+    background-color: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+  .br-btn-primary:hover:not(:disabled) {
+    background-color: var(--accent-light);
+  }
+  .br-btn-ghost:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+  }
+  .br-btn-subtle:hover:not(:disabled) {
+    background-color: #1f1f24;
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+}
+
+/* Panel & popover transitions — never scale(0), transform-origin aware */
+.br-popover {
+  transform-origin: top right;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out),
+    visibility 180ms var(--ease-out);
+}
+
+.br-popover[data-open="false"] {
+  opacity: 0;
+  transform: scale(0.96) translateY(-4px);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.br-popover[data-open="true"] {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  visibility: visible;
+}
+
+/* Toast transition (Sonner-inspired fast confirmation) */
+.br-toast {
+  transition:
+    opacity 220ms ease,
+    transform 220ms var(--ease-out),
+    visibility 220ms ease;
+}
+
+.br-toast[data-open="false"] {
+  opacity: 0;
+  transform: translateY(12px) scale(0.97);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.br-toast[data-open="true"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  visibility: visible;
+}
+
+/* Subtle highlight pulse when jumping between transcript and decision row */
+@keyframes brPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(198, 166, 100, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(198, 166, 100, 0);
+  }
+}
+
+.br-jump-pulse {
+  animation: brPulse 520ms var(--ease-out);
+}
+
+/* View swap crossfade — concise, state-conveying */
+@keyframes brViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.br-view-enter {
+  animation: brViewEnter 190ms var(--ease-out) both;
+}
+
+/* Source inline highlights */
+.br-hl-confirmed {
+  background-color: rgba(0, 187, 127, 0.16);
+  box-shadow: inset 0 -1.5px 0 rgba(94, 233, 181, 0.55);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.br-hl-unclear {
+  background-color: rgba(198, 166, 100, 0.18);
+  box-shadow: inset 0 -1.5px 0 rgba(216, 190, 126, 0.65);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.br-hl-conflict {
+  background-color: rgba(251, 44, 54, 0.18);
+  box-shadow: inset 0 -1.5px 0 rgba(255, 101, 104, 0.72);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.br-hl-ruled_out {
+  background-color: rgba(201, 203, 209, 0.12);
+  text-decoration: line-through;
+  text-decoration-color: rgba(201, 203, 209, 0.65);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.br-hl-vague {
+  background-color: rgba(198, 166, 100, 0.1);
+  border-bottom: 1px dashed rgba(216, 190, 126, 0.65);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+.br-hl-active {
+  background-color: rgba(216, 190, 126, 0.34);
+  box-shadow: 0 0 0 1.5px var(--accent-light);
+}
+
+/* Reduced motion: keep comprehension fades, remove positional travel */
+@media (prefers-reduced-motion: reduce) {
+  .br-press,
+  .br-popover,
+  .br-toast,
+  .br-view-enter,
+  .br-jump-pulse {
+    animation-name: brFadeOnly !important;
+    animation-duration: 140ms !important;
+    transition-property: opacity, background-color, border-color, color, visibility !important;
+    transform: none !important;
+  }
+
+  .br-popover[data-open="false"],
+  .br-toast[data-open="false"] {
+    transform: none !important;
+  }
+}
+
+@keyframes brFadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* High-contrast print styling for 1-page Call Sheet and Brief */
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    color-scheme: light !important;
+  }
+
+  .br-no-print {
+    display: none !important;
+  }
+
+  .br-print-sheet {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .br-print-sheet * {
+    color: #111111 !important;
+    background: transparent !important;
+    border-color: #d4d4d8 !important;
+  }
+}
