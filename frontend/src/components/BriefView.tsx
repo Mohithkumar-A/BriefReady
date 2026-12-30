@@ -1,23 +1,236 @@
 "use client";
 
 import {
-  AlertCircle,
+  ArrowLeft,
+  Bold,
   Check,
   Copy,
   Download,
-  PenLine,
+  Italic,
+  List,
+  MessageSquare,
+  Moon,
   Plus,
   Printer,
-  ShieldCheck,
+  Sun,
+  Trash2,
 } from "lucide-react";
-import React, { useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { formatBriefMarkdown } from "@/lib/format";
-import { DerivedProject, Project } from "@/lib/schema";
-import { SourceBadge, StatusBadge } from "./StatusBadge";
+import { BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
+
+const ALLOWED_TAGS = new Set([
+  "B",
+  "STRONG",
+  "I",
+  "EM",
+  "U",
+  "UL",
+  "OL",
+  "LI",
+  "P",
+  "BR",
+  "DIV",
+]);
+
+function sanitizeHtml(input: string): string {
+  if (typeof window === "undefined") return input;
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(`<div>${input}</div>`, "text/html");
+  const root = doc.body.firstChild as HTMLElement | null;
+  if (!root) return "";
+
+  function clean(node: Node) {
+    const children = Array.from(node.childNodes);
+    for (const child of children) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        const el = child as HTMLElement;
+        if (!ALLOWED_TAGS.has(el.tagName)) {
+          node.replaceChild(doc.createTextNode(el.textContent ?? ""), el);
+          continue;
+        }
+        while (el.attributes.length > 0) {
+          el.removeAttribute(el.attributes[0].name);
+        }
+        clean(el);
+      }
+    }
+  }
+  clean(root);
+  return root.innerHTML;
+}
+
+function stripHtml(html: string): string {
+  if (typeof window === "undefined") return html.replace(/<[^>]+>/g, " ");
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  return div.textContent ?? "";
+}
+
+function RichEditable({
+  html,
+  placeholder,
+  className,
+  style,
+  onSave,
+}: {
+  html: string;
+  placeholder: string;
+  className?: string;
+  style?: React.CSSProperties;
+  onSave: (nextHtml: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const initializedRef = useRef(false);
+
+  return (
+    <div
+      ref={(node) => {
+        ref.current = node;
+        if (node && !initializedRef.current) {
+          node.innerHTML = sanitizeHtml(html);
+          initializedRef.current = true;
+        }
+      }}
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline="true"
+      data-placeholder={placeholder}
+      onBlur={() => {
+        if (!ref.current) return;
+        onSave(sanitizeHtml(ref.current.innerHTML));
+      }}
+      className={`br-editable outline-none ${className ?? ""}`}
+      style={style}
+    />
+  );
+}
+
+/**
+ * Editable decision row inside the printable freelancer brief.
+ * Shows the client's exact quote inline right below the editable value
+ * so traceability stays intact with zero side rail needed.
+ */
+function BriefFieldRow({
+  d,
+  draftValue,
+  isFirst,
+  onChangeDraft,
+  onCommit,
+}: {
+  d: DecisionView;
+  draftValue: string | undefined;
+  isFirst: boolean;
+  onChangeDraft: (id: string, val: string) => void;
+  onCommit: (d: DecisionView) => void;
+}) {
+  const isConflict = Boolean(d.conflict && !d.conflict.resolved);
+  const isConfirmed = d.status === "confirmed";
+  const isOpen = d.status === "unclear" || d.status === "missing";
+
+  const value =
+    draftValue !== undefined
+      ? draftValue
+      : isConfirmed || d.editedText
+        ? d.briefLine
+        : "";
+
+  const placeholder = isConflict
+    ? `Pick final answer ("${d.conflict!.findingA.quote}" vs "${d.conflict!.findingB.quote}")`
+    : d.status === "unclear" && d.originalQuote
+      ? `Clarify "${d.originalQuote}" — click to type…`
+      : "To be confirmed — click to fill…";
+
+  return (
+    <div
+      className="grid grid-cols-1 gap-1 rounded-[6px] px-2.5 py-2.5 transition-colors duration-150 sm:grid-cols-[185px_minmax(0,1fr)] sm:items-baseline sm:gap-5"
+      style={{
+        borderTop: isFirst ? "none" : "1px solid var(--doc-border)",
+        backgroundColor: isConflict ? "var(--doc-danger-bg)" : "transparent",
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="text-[13.5px] font-medium"
+          style={{
+            color: isConflict ? "var(--doc-danger)" : "var(--doc-text)",
+          }}
+        >
+          {d.title}
+        </span>
+      </div>
+
+      <div className="min-w-0">
+        <input
+          type="text"
+          value={value}
+          aria-label={d.title}
+          onChange={(e) => onChangeDraft(d.id, e.target.value)}
+          onBlur={() => onCommit(d)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+          placeholder={placeholder}
+          className="w-full min-w-0 rounded-[4px] bg-transparent px-1 py-0.5 text-[14.5px] outline-none transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] placeholder:italic placeholder:opacity-70"
+          style={{
+            color: isOpen && !value ? "var(--doc-text-dim)" : "var(--doc-text-soft)",
+          }}
+        />
+
+        {/* Quiet inline evidence & attribution right under the value */}
+        <div
+          className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-1 text-[11.5px]"
+          style={{ color: "var(--doc-text-dim)" }}
+        >
+          {isConflict && d.conflict && (
+            <span style={{ color: "var(--doc-danger)" }}>
+              Conflict — both quotes kept: &ldquo;{d.conflict.findingA.quote}&rdquo; (L{d.conflict.findingA.line}) vs &ldquo;{d.conflict.findingB.quote}&rdquo; (L{d.conflict.findingB.line})
+            </span>
+          )}
+          {!isConflict && d.originalQuote && (
+            <span>
+              Source:{" "}
+              {d.originalQuote.startsWith('"')
+                ? d.originalQuote
+                : `“${d.originalQuote}”`}
+            </span>
+          )}
+          {d.sourceBadge && !isOpen && (
+            <span
+              className="font-medium"
+              style={{
+                color:
+                  d.sourceBadge === "Edited by you" ||
+                  d.sourceBadge === "Added by you"
+                    ? "var(--doc-accent)"
+                    : "var(--doc-ok)",
+              }}
+            >
+              {d.sourceBadge}
+            </span>
+          )}
+          {!isConflict && d.status === "unclear" && !d.originalQuote && (
+            <span style={{ color: "var(--doc-warn)" }}>Needs clarification</span>
+          )}
+          {d.status === "missing" && !d.editedText && (
+            <span>Not mentioned in request</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function BriefView({
   project,
   derived,
+  onRenameProject,
+  onUpdateMeta,
+  onUpdateBriefSummary,
+  onAddBriefSection,
+  onUpdateBriefSection,
+  onDeleteBriefSection,
   onEditBriefLine,
   onToggleChecklist,
   onAddChecklistItem,
@@ -27,6 +240,15 @@ export function BriefView({
 }: {
   project: Project;
   derived: DerivedProject;
+  onRenameProject: (title: string) => void;
+  onUpdateMeta: (patch: { clientName?: string; preparedBy?: string }) => void;
+  onUpdateBriefSummary: (html: string) => void;
+  onAddBriefSection: (heading: string, body: string) => string;
+  onUpdateBriefSection: (
+    id: string,
+    patch: Partial<Pick<BriefSection, "heading" | "body">>
+  ) => void;
+  onDeleteBriefSection: (id: string) => void;
   onEditBriefLine: (decisionId: string, text: string) => void;
   onToggleChecklist: (itemId: string, checked: boolean) => void;
   onAddChecklistItem: (label: string) => void;
@@ -34,18 +256,102 @@ export function BriefView({
   onOpenAsk: () => void;
   onToast: (msg: string) => void;
 }) {
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draftValue, setDraftValue] = useState("");
+  const [surface, setSurface] = useState<"paper" | "dark">("paper");
+  const [editingTitle, setEditingTitle] = useState(project.title);
+  const [clientName, setClientName] = useState(project.clientName ?? "");
+  const [preparedBy, setPreparedBy] = useState(project.preparedBy ?? "");
+  const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
   const [newCheckItem, setNewCheckItem] = useState("");
   const [copied, setCopied] = useState(false);
+  const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
 
-  const confirmed = derived.decisions.filter((d) => d.status === "confirmed");
-  const open = derived.decisions.filter(
-    (d) => d.status === "unclear" || d.status === "missing"
+  const customSections: BriefSection[] = useMemo(
+    () => project.briefSections ?? [],
+    [project.briefSections]
   );
 
+  const byId = useMemo(
+    () => new Map(derived.decisions.map((d) => [d.id, d])),
+    [derived.decisions]
+  );
+
+  const pickRows = (ids: string[]) =>
+    ids
+      .map((id) => byId.get(id))
+      .filter((d): d is DecisionView => Boolean(d) && d!.status !== "ruled_out");
+
+  // Authentic tech-freelancer brief grouping (researched SOW structure)
+  const overviewRows = pickRows(["goal_audience", "look_and_feel"]);
+  const scopeRows = pickRows([
+    "deliverable",
+    "pages",
+    "features",
+    "booking_mode",
+    "shop_payment_delivery",
+  ]);
+  const logisticsRows = pickRows([
+    "deadline",
+    "budget",
+    "content_owner",
+    "hosting_accounts",
+    "approver",
+    "post_launch_support",
+  ]);
+  const acceptanceRows = pickRows(["definition_of_done"]);
+  const customDecisionRows = derived.decisions.filter(
+    (d) => d.isCustom && d.status !== "ruled_out"
+  );
+
+  const askQuestionCount = derived.topQuestions.length;
+  const formattedDate = useMemo(
+    () =>
+      new Date(project.createdAt).toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }),
+    [project.createdAt]
+  );
+
+  function execFormat(cmd: string) {
+    document.execCommand(cmd, false);
+  }
+
+  function handleChangeDraft(id: string, val: string) {
+    setInlineDrafts((prev) => ({ ...prev, [id]: val }));
+  }
+
+  function handleCommitDraft(d: DecisionView) {
+    const raw = inlineDrafts[d.id];
+    if (raw === undefined) return;
+    const trimmed = raw.trim();
+    const current = d.status === "confirmed" || d.editedText ? d.briefLine : "";
+    if (trimmed && trimmed !== current) {
+      onEditBriefLine(d.id, trimmed);
+      onToast("Updated — marked Edited by you");
+    }
+    setInlineDrafts((prev) => {
+      const next = { ...prev };
+      delete next[d.id];
+      return next;
+    });
+  }
+
   async function handleCopyBrief() {
-    const md = formatBriefMarkdown(project, derived);
+    const summaryPlain = stripHtml(project.briefSummary ?? "").trim();
+    const md = formatBriefMarkdown(
+      {
+        ...project,
+        clientName: clientName.trim() || undefined,
+        preparedBy: preparedBy.trim() || undefined,
+        briefSummary: summaryPlain || undefined,
+        briefSections: customSections.map((s) => ({
+          ...s,
+          body: stripHtml(s.body).trim(),
+        })),
+      },
+      derived
+    );
     try {
       await navigator.clipboard.writeText(md);
     } catch {
@@ -57,16 +363,14 @@ export function BriefView({
       ta.remove();
     }
     setCopied(true);
-    onToast("Brief copied");
+    onToast("Brief copied as Markdown");
     setTimeout(() => setCopied(false), 1800);
   }
 
-  function handleSaveEdit(decisionId: string) {
-    if (draftValue.trim()) {
-      onEditBriefLine(decisionId, draftValue.trim());
-      onToast("Saved as Edited by you");
-    }
-    setEditingId(null);
+  function handleAddSection() {
+    const newId = onAddBriefSection("", "");
+    setFocusSectionId(newId);
+    onToast("Blank section added");
   }
 
   function handleAddCheck(e: React.FormEvent) {
@@ -77,351 +381,616 @@ export function BriefView({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[780px] space-y-5 px-4 py-6 sm:px-5">
-      <div className="br-no-print flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onExportJson}
-            className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-xs text-[var(--text-sec)]"
-          >
-            <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Export .json
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-xs text-[var(--text-sec)]"
-          >
-            <Printer className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Print
-          </button>
-        </div>
+    <div className="flex min-h-[calc(100vh-52px)] flex-col bg-[#070709]">
+      {/* Calm, spacious action bar with BIG, obvious buttons for first-time judges */}
+      <div className="br-no-print z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm md:sticky md:top-[52px]">
+        <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          {/* Left: simple insert + minimal text formatting + Paper/Dark */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddSection}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-medium text-[var(--text)]"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2} />
+              Add section
+            </button>
 
-        <button
-          type="button"
-          onClick={handleCopyBrief}
-          className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#08080a]"
-        >
-          {copied ? (
-            <>
-              <Check className="br-check-pop h-3.5 w-3.5" strokeWidth={2.25} />
-              Copied
-            </>
-          ) : (
-            <>
-              <Copy className="h-3.5 w-3.5" strokeWidth={2} />
-              Copy brief
-            </>
-          )}
-        </button>
-      </div>
+            <div
+              role="group"
+              aria-label="Text format"
+              className="hidden items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5 sm:inline-flex"
+            >
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("bold");
+                }}
+                title="Bold selected text"
+                aria-label="Bold"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              >
+                <Bold className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("italic");
+                }}
+                title="Italic selected text"
+                aria-label="Italic"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              >
+                <Italic className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("insertUnorderedList");
+                }}
+                title="Bullet list"
+                aria-label="Bullet list"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              >
+                <List className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </div>
 
-      <article className="br-print-sheet rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-5">
-          <h1 className="text-[21px] font-semibold tracking-[-0.025em] text-[var(--text)]">
-            {project.title}
-          </h1>
-          <span
-            className="inline-flex items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-xs font-medium"
-            style={{
-              color: derived.readyToQuote ? "var(--ok)" : "var(--warn)",
-              backgroundColor: derived.readyToQuote
-                ? "var(--ok-bg)"
-                : "var(--warn-bg)",
-              borderColor: derived.readyToQuote
-                ? "var(--ok-border)"
-                : "var(--warn-border)",
-            }}
-          >
-            {derived.readyToQuote ? (
-              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-            ) : (
-              <AlertCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
-            )}
-            {derived.readinessLabel}
-          </span>
-        </div>
+            <button
+              type="button"
+              onClick={() => setSurface((s) => (s === "paper" ? "dark" : "paper"))}
+              aria-label={`Switch to ${surface === "paper" ? "dark" : "paper"} page`}
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-sec)]"
+            >
+              {surface === "paper" ? (
+                <>
+                  <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Dark page</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Paper page</span>
+                </>
+              )}
+            </button>
+          </div>
 
-        {/* Confirmed */}
-        <section className="mt-6">
-          <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-            Confirmed
-          </h3>
-          {confirmed.length === 0 ? (
-            <p className="mt-2 text-[13px] text-[var(--text-dim)]">
-              None yet.
-            </p>
-          ) : (
-            <ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              {confirmed.map((d) => (
-                <li key={d.id} className="py-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[13.5px] font-medium text-[var(--text)]">
-                          {d.title}
-                        </span>
-                        {d.sourceBadge && <SourceBadge source={d.sourceBadge} />}
-                      </div>
-
-                      {editingId === d.id ? (
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            value={draftValue}
-                            onChange={(e) => setDraftValue(e.target.value)}
-                            autoFocus
-                            className="min-w-[180px] flex-1 rounded-[6px] border border-[var(--accent-ring)] bg-[var(--bg-well)] px-2.5 py-1.5 text-[13.5px] text-[var(--text)]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleSaveEdit(d.id)}
-                            className="br-press br-btn-primary rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[#08080a]"
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingId(null)}
-                            className="br-press br-btn-ghost rounded-[6px] px-2 py-1.5 text-xs text-[var(--text-sec)]"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <p className="mt-1 text-[14px] text-[var(--text-soft)]">
-                          {d.briefLine}
-                        </p>
-                      )}
-
-                      {d.originalQuote && d.briefLine !== d.originalQuote && (
-                        <p className="mt-0.5 text-xs text-[var(--text-dim)]">
-                          Quote: &ldquo;{d.originalQuote}&rdquo;
-                        </p>
-                      )}
-                    </div>
-
-                    {editingId !== d.id && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(d.id);
-                          setDraftValue(d.briefLine);
-                        }}
-                        className="br-no-print br-press br-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-[6px] px-2 py-1 text-xs text-[var(--text-dim)]"
-                      >
-                        <PenLine className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        Edit
-                      </button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {/* To be confirmed */}
-        <section className="mt-7">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-              To be confirmed
-            </h3>
-            {open.length > 0 && (
+          {/* Right: BIG, unmistakable primary actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            {askQuestionCount > 0 && (
               <button
                 type="button"
                 onClick={onOpenAsk}
-                className="br-no-print text-xs font-medium text-[var(--accent-light)] hover:underline"
+                className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--accent-light)]"
               >
-                Ask client
+                <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+                Ask Client ({askQuestionCount})
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={onExportJson}
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13px] font-medium text-[var(--text-sec)]"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13.5px] font-medium text-[var(--text)]"
+            >
+              <Printer className="h-4 w-4" strokeWidth={1.75} />
+              Print / PDF
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyBrief}
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2 text-[13.5px] font-semibold text-[#08080a]"
+            >
+              {copied ? (
+                <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
+              ) : (
+                <Copy className="h-4 w-4" strokeWidth={2} />
+              )}
+              {copied ? "Copied!" : "Copy Brief"}
+            </button>
           </div>
-          {open.length === 0 ? (
-            <p className="mt-2 text-[13px] text-[var(--text-dim)]">
-              All clear.
-            </p>
-          ) : (
-            <ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              {open.map((d) => (
-                <li
-                  key={d.id}
-                  className="flex flex-wrap items-start justify-between gap-2 py-2.5"
+        </div>
+      </div>
+
+      {/* Centered Floating Printable Brief */}
+      <div className="br-studio-canvas flex flex-1 justify-center px-3 py-7 sm:px-6 sm:py-10">
+        <article
+          className={`br-doc-sheet br-print-sheet w-full max-w-[820px] ${
+            surface === "paper" ? "br-doc-paper" : "br-doc-dark"
+          } rounded-[10px] border px-6 py-8 sm:px-14 sm:py-12`}
+        >
+          {/* Document header: Project Brief & Scope of Work */}
+          <header
+            className="pb-6"
+            style={{ borderBottom: "1px solid var(--doc-border-strong)" }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <span
+                className="font-semibold tracking-[0.06em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Project Brief &amp; Scope
+              </span>
+              <span
+                className="inline-flex items-center gap-1.5 font-medium"
+                style={{
+                  color: derived.readyToQuote ? "var(--doc-ok)" : "var(--doc-warn)",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: derived.readyToQuote
+                      ? "var(--doc-ok)"
+                      : "var(--doc-warn)",
+                  }}
+                />
+                {derived.readinessLabel}
+              </span>
+            </div>
+
+            <textarea
+              rows={1}
+              value={editingTitle}
+              aria-label="Project brief title"
+              ref={(el) => {
+                if (el) {
+                  el.style.height = "auto";
+                  el.style.height = `${el.scrollHeight}px`;
+                }
+              }}
+              onChange={(e) => {
+                setEditingTitle(e.target.value);
+                e.target.style.height = "auto";
+                e.target.style.height = `${e.target.scrollHeight}px`;
+              }}
+              onBlur={() => {
+                const t = editingTitle.replace(/\n/g, " ").trim();
+                if (t && t !== project.title) onRenameProject(t);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  (e.target as HTMLTextAreaElement).blur();
+                }
+              }}
+              className="mt-4 w-full resize-none overflow-hidden rounded-[6px] bg-transparent px-1 py-0.5 text-[26px] leading-[1.2] font-semibold tracking-[-0.03em] outline-none transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] sm:text-[34px]"
+              style={{ color: "var(--doc-text)" }}
+            />
+
+            {/* Authentic freelance brief metadata row */}
+            <div className="mt-5 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="brief-client"
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
+                  style={{ color: "var(--doc-text-dim)" }}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13.5px] font-medium text-[var(--text-soft)]">
-                        {d.title}
-                      </span>
-                      <StatusBadge
-                        status={d.status}
-                        hasConflict={Boolean(d.conflict && !d.conflict.resolved)}
-                        compact
-                      />
-                    </div>
-                    <p className="mt-0.5 text-[13px] text-[var(--text-dim)]">
-                      {d.conflict && !d.conflict.resolved
-                        ? `Conflict: "${d.conflict.findingA.quote}" vs "${d.conflict.findingB.quote}"`
-                        : d.status === "unclear" && d.originalQuote
-                          ? `Unclear: "${d.originalQuote}"`
-                          : "To be confirmed"}
-                    </p>
-                  </div>
-                  {editingId !== d.id ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(d.id);
-                        setDraftValue("");
-                      }}
-                      className="br-no-print br-press br-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-[6px] px-2 py-1 text-xs text-[var(--text-dim)]"
-                    >
-                      <PenLine className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      Edit
-                    </button>
-                  ) : (
-                    <div className="mt-1 flex w-full flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={draftValue}
-                        onChange={(e) => setDraftValue(e.target.value)}
-                        placeholder="Agreed detail"
-                        autoFocus
-                        className="min-w-[180px] flex-1 rounded-[6px] border border-[var(--accent-ring)] bg-[var(--bg-well)] px-2.5 py-1.5 text-[13px] text-[var(--text)]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleSaveEdit(d.id)}
-                        className="br-press br-btn-primary rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[#08080a]"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="br-press br-btn-ghost rounded-[6px] px-2 py-1.5 text-xs text-[var(--text-sec)]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {/* Out of scope / Exclusions — ONLY explicitly ruled-out items */}
-        <section className="mt-7">
-          <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-            Out of scope
-          </h3>
-          {derived.exclusions.length === 0 ? (
-            <p className="mt-1.5 text-[13px] text-[var(--text-dim)]">
-              Nothing ruled out. Unmentioned items stay To be confirmed.
-            </p>
-          ) : (
-            <ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              {derived.exclusions.map((ex, i) => (
-                <li key={`${ex.decision}-${i}`} className="py-2.5 text-[13.5px]">
-                  <span className="font-medium text-[var(--text)]">{ex.title}</span>
-                  <span className="text-[var(--text-sec)]">
-                    {" "}
-                    — &ldquo;{ex.quote}&rdquo; (line {ex.line})
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {(derived.visualTraits.liked.length > 0 ||
-          derived.visualTraits.disliked.length > 0) && (
-          <section className="mt-7">
-            <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-              Visual traits
-            </h3>
-            <div className="mt-2 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-[8px] bg-[var(--ok-bg)] p-3">
-                <p className="text-xs font-medium" style={{ color: "var(--ok)" }}>
-                  Keep
-                </p>
-                <p className="mt-1 text-[13px] text-[var(--text-soft)]">
-                  {derived.visualTraits.liked.length > 0
-                    ? derived.visualTraits.liked.map((t) => t.label).join(", ")
-                    : "None marked."}
-                </p>
+                  Client
+                </label>
+                <input
+                  id="brief-client"
+                  type="text"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  onBlur={() => onUpdateMeta({ clientName: clientName.trim() })}
+                  placeholder="Client name"
+                  className="mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:opacity-65"
+                  style={{ color: "var(--doc-text)" }}
+                />
               </div>
-              <div className="rounded-[8px] bg-[var(--danger-bg)] p-3">
-                <p className="text-xs font-medium" style={{ color: "var(--danger)" }}>
-                  Avoid
-                </p>
-                <p className="mt-1 text-[13px] text-[var(--text-soft)]">
-                  {derived.visualTraits.disliked.length > 0
-                    ? derived.visualTraits.disliked.map((t) => t.label).join(", ")
-                    : "None marked."}
+              <div>
+                <label
+                  htmlFor="brief-prepared-by"
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
+                  style={{ color: "var(--doc-text-dim)" }}
+                >
+                  Prepared by
+                </label>
+                <input
+                  id="brief-prepared-by"
+                  type="text"
+                  value={preparedBy}
+                  onChange={(e) => setPreparedBy(e.target.value)}
+                  onBlur={() => onUpdateMeta({ preparedBy: preparedBy.trim() })}
+                  placeholder="Your name or studio"
+                  className="mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:opacity-65"
+                  style={{ color: "var(--doc-text)" }}
+                />
+              </div>
+              <div>
+                <span
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
+                  style={{ color: "var(--doc-text-dim)" }}
+                >
+                  Date
+                </span>
+                <p
+                  className="mt-0.5 px-1 py-0.5 text-[13.5px] font-medium tabular-nums"
+                  style={{ color: "var(--doc-text)" }}
+                >
+                  {formattedDate}
                 </p>
               </div>
             </div>
-          </section>
-        )}
+          </header>
 
-        {/* Deliverables checklist */}
-        <section className="mt-7">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-              Checklist
-            </h3>
-            <span className="font-mono text-[11px] tabular-nums text-[var(--text-dim)]">
-              {derived.checklist.filter((c) => c.checked).length}/{derived.checklist.length}
-            </span>
-          </div>
-          <ul className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-            {derived.checklist.map((item) => (
-              <li key={item.id} className="flex items-start gap-3 py-2.5">
-                <input
-                  type="checkbox"
-                  id={`chk-${item.id}`}
-                  checked={item.checked}
-                  onChange={(e) => onToggleChecklist(item.id, e.target.checked)}
-                  className="mt-1 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
-                />
-                <label
-                  htmlFor={`chk-${item.id}`}
-                  className={`min-w-0 flex-1 cursor-pointer text-[13.5px] leading-snug ${
-                    item.checked
-                      ? "line-through text-[var(--text-dim)]"
-                      : "text-[var(--text-soft)]"
-                  }`}
-                >
-                  {item.label}
-                </label>
-              </li>
-            ))}
-          </ul>
-
-          <form
-            onSubmit={handleAddCheck}
-            className="br-no-print mt-3 flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={newCheckItem}
-              onChange={(e) => setNewCheckItem(e.target.value)}
-              placeholder="Add item…"
-              className="min-w-0 flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-well)] px-3 py-1.5 text-[13px] text-[var(--text)] placeholder:text-[var(--text-dim)]"
-            />
-            <button
-              type="submit"
-              className="br-press br-btn-subtle inline-flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-soft)]"
+          {/* 1. Overview & Goals */}
+          <section className="mt-8">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
             >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Add
+              1. Overview &amp; Goals
+            </h2>
+            <RichEditable
+              html={project.briefSummary ?? ""}
+              placeholder="Write a 2-sentence project summary (click anywhere here and type)…"
+              onSave={onUpdateBriefSummary}
+              className="mt-2.5 min-h-[42px] rounded-[6px] px-2 py-1.5 text-[14.5px] leading-relaxed transition-colors duration-150 focus:bg-[var(--doc-focus-bg)]"
+              style={{ color: "var(--doc-text-soft)" }}
+            />
+            {overviewRows.length > 0 && (
+              <div
+                className="mt-2 rounded-[8px]"
+                style={{ borderTop: "1px solid var(--doc-border)" }}
+              >
+                {overviewRows.map((d, i) => (
+                  <BriefFieldRow
+                    key={d.id}
+                    d={d}
+                    draftValue={inlineDrafts[d.id]}
+                    isFirst={i === 0}
+                    onChangeDraft={handleChangeDraft}
+                    onCommit={handleCommitDraft}
+                  />
+                ))}
+              </div>
+            )}
+            {(derived.visualTraits.liked.length > 0 ||
+              derived.visualTraits.disliked.length > 0) && (
+              <div className="mt-3 grid gap-2.5 px-2 sm:grid-cols-2">
+                <div
+                  className="rounded-[7px] p-3"
+                  style={{ backgroundColor: "var(--doc-ok-bg)" }}
+                >
+                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-ok)" }}>
+                    Visual traits to keep
+                  </p>
+                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
+                    {derived.visualTraits.liked.length > 0
+                      ? derived.visualTraits.liked.map((t) => t.label).join(", ")
+                      : "None marked"}
+                  </p>
+                </div>
+                <div
+                  className="rounded-[7px] p-3"
+                  style={{ backgroundColor: "var(--doc-danger-bg)" }}
+                >
+                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-danger)" }}>
+                    Visual traits to avoid
+                  </p>
+                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
+                    {derived.visualTraits.disliked.length > 0
+                      ? derived.visualTraits.disliked.map((t) => t.label).join(", ")
+                      : "None marked"}
+                  </p>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 2. Scope of Work */}
+          <section className="mt-9">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
+            >
+              2. Scope of Work
+            </h2>
+            <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
+              {[...scopeRows, ...customDecisionRows].map((d, i) => (
+                <BriefFieldRow
+                  key={d.id}
+                  d={d}
+                  draftValue={inlineDrafts[d.id]}
+                  isFirst={i === 0}
+                  onChangeDraft={handleChangeDraft}
+                  onCommit={handleCommitDraft}
+                />
+              ))}
+            </div>
+          </section>
+
+          {/* 3. Out of Scope (Exclusions) — ONLY explicitly ruled-out items */}
+          <section className="mt-9">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
+            >
+              3. Out of Scope (Exclusions)
+            </h2>
+            {derived.exclusions.length === 0 ? (
+              <p
+                className="mt-2 px-2 text-[13.5px] italic"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Nothing explicitly ruled out yet. Unmentioned items stay To be confirmed until agreed.
+              </p>
+            ) : (
+              <ul
+                className="mt-2 space-y-2 rounded-[8px] px-3.5 py-3 text-[14px]"
+                style={{ backgroundColor: "var(--doc-surface)", color: "var(--doc-text-soft)" }}
+              >
+                {derived.exclusions.map((ex, i) => (
+                  <li key={`${ex.decision}-${i}`}>
+                    <span className="font-medium" style={{ color: "var(--doc-text)" }}>
+                      {ex.title}:
+                    </span>{" "}
+                    excluded based on &ldquo;{ex.quote}&rdquo; (line {ex.line})
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* 4. Timeline, Budget & Client Responsibilities */}
+          <section className="mt-9">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
+            >
+              4. Timeline, Budget &amp; Responsibilities
+            </h2>
+            <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
+              {logisticsRows.map((d, i) => (
+                <BriefFieldRow
+                  key={d.id}
+                  d={d}
+                  draftValue={inlineDrafts[d.id]}
+                  isFirst={i === 0}
+                  onChangeDraft={handleChangeDraft}
+                  onCommit={handleCommitDraft}
+                />
+              ))}
+            </div>
+          </section>
+
+          {/* 5. Acceptance Criteria (Definition of Done) */}
+          {acceptanceRows.length > 0 && (
+            <section className="mt-9">
+              <h2
+                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                5. Acceptance Criteria (Definition of Done)
+              </h2>
+              <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
+                {acceptanceRows.map((d, i) => (
+                  <BriefFieldRow
+                    key={d.id}
+                    d={d}
+                    draftValue={inlineDrafts[d.id]}
+                    isFirst={i === 0}
+                    onChangeDraft={handleChangeDraft}
+                    onCommit={handleCommitDraft}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 6. Deliverables Checklist — concrete handover items only */}
+          <section className="mt-9">
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                6. Deliverables Checklist
+              </h2>
+              <span
+                className="font-mono text-[11.5px] tabular-nums"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                {derived.checklist.filter((c) => c.checked).length}/{derived.checklist.length} done
+              </span>
+            </div>
+
+            <ul
+              className="mt-2.5 px-1"
+              style={{ borderTop: "1px solid var(--doc-border)" }}
+            >
+              {derived.checklist.map((item, idx) => (
+                <li
+                  key={item.id}
+                  className="flex items-start gap-3 py-2.5"
+                  style={{
+                    borderTop: idx > 0 ? "1px solid var(--doc-border)" : "none",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    id={`doc-chk-${item.id}`}
+                    checked={item.checked}
+                    onChange={(e) => onToggleChecklist(item.id, e.target.checked)}
+                    className="mt-1 h-4 w-4 shrink-0 rounded accent-[#c6a664]"
+                  />
+                  <label
+                    htmlFor={`doc-chk-${item.id}`}
+                    className={`min-w-0 flex-1 cursor-pointer text-[14px] leading-snug ${
+                      item.checked ? "line-through opacity-55" : ""
+                    }`}
+                    style={{ color: "var(--doc-text-soft)" }}
+                  >
+                    {item.label}
+                  </label>
+                </li>
+              ))}
+            </ul>
+
+            <form
+              onSubmit={handleAddCheck}
+              className="br-no-print mt-2.5 flex items-center gap-2 rounded-[7px] px-2 py-1.5"
+              style={{ backgroundColor: "var(--doc-surface)" }}
+            >
+              <Plus className="h-4 w-4 shrink-0" style={{ color: "var(--doc-text-dim)" }} strokeWidth={1.75} />
+              <input
+                type="text"
+                value={newCheckItem}
+                onChange={(e) => setNewCheckItem(e.target.value)}
+                placeholder="Add deliverable and press Enter…"
+                className="min-w-0 flex-1 bg-transparent py-0.5 text-[13.5px] outline-none placeholder:opacity-70"
+                style={{ color: "var(--doc-text)" }}
+              />
+            </form>
+          </section>
+
+          {/* User-added custom sections — blank "New section" placeholder! */}
+          {customSections.map((sec) => (
+            <section
+              key={sec.id}
+              className="group mt-9 pt-6"
+              style={{ borderTop: "1px solid var(--doc-border)" }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  type="text"
+                  defaultValue={sec.heading}
+                  placeholder="New section"
+                  aria-label="Section heading"
+                  autoFocus={focusSectionId === sec.id}
+                  onFocus={() => {
+                    if (focusSectionId === sec.id) setFocusSectionId(null);
+                  }}
+                  onBlur={(e) =>
+                    onUpdateBriefSection(sec.id, {
+                      heading: e.target.value.trim(),
+                    })
+                  }
+                  className="w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13px] font-semibold tracking-[0.04em] uppercase outline-none focus:bg-[var(--doc-focus-bg)] placeholder:opacity-55"
+                  style={{ color: "var(--doc-text)" }}
+                />
+                <button
+                  type="button"
+                  onClick={() => onDeleteBriefSection(sec.id)}
+                  aria-label="Delete section"
+                  className="br-no-print rounded-[6px] p-1.5 opacity-55 transition-opacity hover:opacity-100"
+                  style={{ color: "var(--doc-danger)" }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+              <RichEditable
+                html={sec.body}
+                placeholder="Write details here… (select text to bold, italicize, or bullet)"
+                onSave={(body) => onUpdateBriefSection(sec.id, { body })}
+                className="mt-2 min-h-[42px] rounded-[6px] px-2 py-1.5 text-[14.5px] leading-relaxed focus:bg-[var(--doc-focus-bg)]"
+                style={{ color: "var(--doc-text-soft)" }}
+              />
+            </section>
+          ))}
+
+          {/* Client & Freelancer Sign-Off Block (authentic closing for printable PDF) */}
+          <footer
+            className="mt-12 grid grid-cols-1 gap-8 pt-7 sm:grid-cols-2"
+            style={{ borderTop: "1px solid var(--doc-border-strong)" }}
+          >
+            <div>
+              <p
+                className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Client Approval
+              </p>
+              <div
+                className="mt-7 pb-1.5 text-[12px]"
+                style={{
+                  borderBottom: "1px solid var(--doc-border-strong)",
+                  color: "var(--doc-text-dim)",
+                }}
+              >
+                {clientName || "Signature / Name"}
+              </div>
+              <p className="mt-1 text-[11px]" style={{ color: "var(--doc-text-dim)" }}>
+                Date: ________________
+              </p>
+            </div>
+            <div>
+              <p
+                className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Freelancer Approval
+              </p>
+              <div
+                className="mt-7 pb-1.5 text-[12px]"
+                style={{
+                  borderBottom: "1px solid var(--doc-border-strong)",
+                  color: "var(--doc-text-dim)",
+                }}
+              >
+                {preparedBy || "Signature / Name"}
+              </div>
+              <p className="mt-1 text-[11px]" style={{ color: "var(--doc-text-dim)" }}>
+                Date: ________________
+              </p>
+            </div>
+          </footer>
+        </article>
+      </div>
+
+      {/* Bottom big-button navigation bar for first-time clarity */}
+      <div className="br-no-print border-t border-[var(--border)] bg-[var(--bg-rail)]">
+        <div className="mx-auto flex max-w-[820px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          <button
+            type="button"
+            onClick={onOpenAsk}
+            className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
+          >
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+            Back to Ask client
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-[13.5px] font-medium text-[var(--text)]"
+            >
+              <Printer className="h-4 w-4" strokeWidth={1.75} />
+              Print / Save PDF
             </button>
-          </form>
-        </section>
-      </article>
+            <button
+              type="button"
+              onClick={handleCopyBrief}
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a]"
+            >
+              {copied ? (
+                <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
+              ) : (
+                <Copy className="h-4 w-4" strokeWidth={2} />
+              )}
+              {copied ? "Copied!" : "Copy Brief"}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

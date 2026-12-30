@@ -55,7 +55,7 @@ const EMPTY_STORE: WorkspaceStore = {
   projects: [],
 };
 
-const emptySubscribe = () => () => {};
+const emptySubscribe = () => () => { };
 
 export function BriefReadyApp() {
   const hydrated = useSyncExternalStore(
@@ -863,8 +863,45 @@ export function BriefReadyApp() {
         ) : (
           <div key="brief" className={slideClass}>
             <BriefView
+              key={activeProject.id}
               project={activeProject}
               derived={derived}
+              onRenameProject={(title) =>
+                updateActiveProject((p) => ({ ...p, title }))
+              }
+              onUpdateMeta={(patch) =>
+                updateActiveProject((p) => ({ ...p, ...patch }))
+              }
+              onUpdateBriefSummary={(briefSummary) =>
+                updateActiveProject((p) => ({ ...p, briefSummary }))
+              }
+              onAddBriefSection={(heading, body) => {
+                const id = makeId("sec");
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefSections: [
+                    ...(p.briefSections ?? []),
+                    { id, heading, body },
+                  ],
+                }));
+                return id;
+              }}
+              onUpdateBriefSection={(id, patch) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefSections: (p.briefSections ?? []).map((sec) =>
+                    sec.id === id ? { ...sec, ...patch } : sec
+                  ),
+                }))
+              }
+              onDeleteBriefSection={(id) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefSections: (p.briefSections ?? []).filter(
+                    (sec) => sec.id !== id
+                  ),
+                }))
+              }
               onEditBriefLine={(decision, text) =>
                 updateActiveProject((p) => ({
                   ...p,

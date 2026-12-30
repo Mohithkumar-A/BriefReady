@@ -23,10 +23,17 @@ export function formatBriefMarkdown(
     (d) => d.status === "unclear" || d.status === "missing"
   );
 
+  const metaLines: string[] = [`**Status:** ${derived.readinessLabel}`];
+  if (project.clientName?.trim()) metaLines.push(`**Client:** ${project.clientName.trim()}`);
+  if (project.preparedBy?.trim()) metaLines.push(`**Prepared by:** ${project.preparedBy.trim()}`);
+
   const sections: string[] = [
     `# Project Brief: ${project.title}`,
     "",
-    `**Status:** ${derived.readinessLabel}`,
+    metaLines.join(" · "),
+    ...(project.briefSummary?.trim()
+      ? ["", project.briefSummary.trim()]
+      : []),
     "",
     "## Confirmed",
     ...(confirmed.length > 0
@@ -81,6 +88,13 @@ export function formatBriefMarkdown(
     ...derived.checklist.map(
       (item) => `- [${item.checked ? "x" : " "}] ${item.label}`
     ),
+    ...(project.briefSections && project.briefSections.length > 0
+      ? project.briefSections.flatMap((sec) => [
+          "",
+          `## ${sec.heading.trim() || "Additional notes"}`,
+          sec.body.trim() || "_Empty section_",
+        ])
+      : []),
     "",
     "## Questions for the client",
     formatQuestionsForClient(derived),
