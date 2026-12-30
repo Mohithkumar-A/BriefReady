@@ -111,9 +111,14 @@ export function BriefReadyApp() {
     toastTimer.current = setTimeout(() => setToast(null), 2100);
   }, []);
 
+  const visibleStore = hydrated ? store : EMPTY_STORE;
+  const visibleCorruptedRaw = hydrated ? corruptedRaw : null;
+
   const activeProject = useMemo(
-    () => store.projects.find((p) => p.id === store.activeProjectId) ?? null,
-    [store]
+    () =>
+      visibleStore.projects.find((p) => p.id === visibleStore.activeProjectId) ??
+      null,
+    [visibleStore]
   );
 
   const derived = useMemo(
@@ -482,7 +487,7 @@ export function BriefReadyApp() {
               <span>BriefReady</span>
             </button>
 
-            {store.projects.length > 0 && (
+            {visibleStore.projects.length > 0 && (
               <div ref={menuRef} className="relative min-w-0">
                 <button
                   type="button"
@@ -517,7 +522,7 @@ export function BriefReadyApp() {
                   </button>
                   <div className="my-1 border-t border-[var(--border)]" />
                   <div className="max-h-[240px] overflow-y-auto">
-                    {store.projects.map((p) => (
+                    {visibleStore.projects.map((p) => (
                       <div
                         key={p.id}
                         className="flex items-center gap-1 rounded-[7px] px-1 hover:bg-white/[0.04]"
@@ -688,7 +693,7 @@ export function BriefReadyApp() {
             onLoadSample={handleLoadSample}
             onImportFile={handleImportFile}
             isAnalyzing={isAnalyzing}
-            corruptedRaw={corruptedRaw}
+            corruptedRaw={visibleCorruptedRaw}
             onDownloadCorrupted={() => {
               if (corruptedRaw) {
                 downloadTextFile("briefready-damaged-backup.json", corruptedRaw);
@@ -820,6 +825,7 @@ export function BriefReadyApp() {
         ) : step === "ask" ? (
           <div key="ask" className={slideClass}>
             <AskClientView
+              key={activeProject.id}
               project={activeProject}
               derived={derived}
               initialMode={askMode}
