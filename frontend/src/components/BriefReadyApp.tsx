@@ -7,7 +7,7 @@ import { DerivedProject, Project, WorkspaceStoreSchema } from "@/lib/schema";
 import { downloadTextFile, mergeImported } from "@/lib/storage";
 import { workspace } from "@/lib/workspace";
 import { AppHeader, Step } from "./AppHeader";
-import { AskScreen } from "./AskScreen";
+import { AskClientView } from "./AskClientView";
 import { BriefView } from "./BriefView";
 import { CheckScreen } from "./CheckScreen";
 import { StartScreen } from "./StartScreen";
@@ -253,7 +253,7 @@ function OpenProject({
   }
   if (step === "ask") {
     return (
-      <AskScreen
+      <AskClientView
         project={project}
         derived={derived}
         actions={actions}

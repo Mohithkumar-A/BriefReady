@@ -474,7 +474,16 @@ select {
 }
 
 /* ---------- Print: only the sheet, in ink on white ---------- */
+/* Shown on paper only. */
+.br-print-only {
+  display: none;
+}
+
 @media print {
+  .br-print-only {
+    display: block;
+  }
+
   @page {
     margin: 14mm 16mm;
   }

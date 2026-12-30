@@ -1,8 +1,12 @@
 import { DecisionView, DerivedProject, Project } from "./schema";
 
 export function formatQuestionsForClient(
-  questions: Array<{ question: string }>
+  questions: Array<{ question: string }>,
+  link?: { url: string; pictures: boolean }
 ): string {
+  if (questions.length === 0 && link) {
+    return `Hi! Before I send a quote, could you mark what you like and what to avoid here? ${link.url}`;
+  }
   if (questions.length === 0) {
     return "Thank you, I have everything I need to prepare your quote.";
   }
@@ -10,7 +14,16 @@ export function formatQuestionsForClient(
     questions.length === 1
       ? "Hi! Before I send a quote, could you help me with one quick thing?"
       : `Hi! Before I send a quote, could you help me with ${questions.length} quick things?`;
-  return [header, ...questions.map((q, i) => `${i + 1}. ${q.question}`)].join("\n");
+  const lines = [header, ...questions.map((q, i) => `${i + 1}. ${q.question}`)];
+  if (link) {
+    lines.push(
+      "",
+      link.pictures
+        ? `It is easier on your phone, with three pictures to look at: ${link.url}`
+        : `Or answer here, no sign-up needed: ${link.url}`
+    );
+  }
+  return lines.join("\n");
 }
 
 const quoted = (items: string[]) => items.map((q) => `"${q}"`).join(" and ");

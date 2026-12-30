@@ -1,32 +1,17 @@
 "use client";
 
-import { ArrowRight, Printer } from "lucide-react";
 import { DerivedProject, Project } from "@/lib/schema";
 
 /** One page to keep beside the phone, on screen or printed. */
 export function CallSheet({
   project,
   derived,
-  onReply,
 }: {
   project: Project;
   derived: DerivedProject;
-  onReply: () => void;
 }) {
   const confirmed = derived.decisions.filter((d) => d.status === "confirmed");
   return (
-    <div className="max-w-[48rem]">
-      <div className="br-no-print mb-5 flex flex-wrap gap-3">
-        <button type="button" onClick={() => window.print()} className="btn btn-main">
-          <Printer size={20} aria-hidden="true" />
-          Print the call sheet
-        </button>
-        <button type="button" onClick={onReply} className="btn btn-second min-h-13">
-          Add my notes afterwards
-          <ArrowRight size={18} aria-hidden="true" />
-        </button>
-      </div>
-
       <article className="br-print-sheet rounded-lg bg-paper px-6 py-7 text-paper-ink sm:px-9">
         <h2 className="font-display text-title font-semibold">Call sheet: {project.title}</h2>
         <p className="mt-1 text-[#5c5c64]">{derived.readinessLabel}</p>
@@ -76,6 +61,5 @@ export function CallSheet({
         <h3 className="mt-6 font-semibold">Notes</h3>
         <div className="mt-2 h-28 rounded-md border border-dashed border-[rgba(30,37,40,0.4)]" />
       </article>
-    </div>
   );
 }
