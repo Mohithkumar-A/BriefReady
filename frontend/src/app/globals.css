@@ -383,8 +383,115 @@ select {
   }
 }
 
+/* Canva-style document studio canvas & printable sheet themes */
+.br-studio-canvas {
+  background-color: #070709;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.br-doc-sheet {
+  transition:
+    background-color 220ms var(--ease-out),
+    color 220ms var(--ease-out),
+    border-color 220ms var(--ease-out);
+}
+
+.br-doc-paper {
+  color-scheme: light;
+  --doc-bg: #f8f6f1;
+  --doc-surface: #efece4;
+  --doc-text: #151518;
+  --doc-text-soft: #36363c;
+  --doc-text-dim: #686870;
+  --doc-border: rgba(21, 21, 24, 0.12);
+  --doc-border-strong: rgba(21, 21, 24, 0.22);
+  --doc-accent: #8f6f2b;
+  --doc-ok: #047857;
+  --doc-ok-bg: rgba(4, 120, 87, 0.09);
+  --doc-warn: #92600e;
+  --doc-warn-bg: rgba(146, 96, 14, 0.09);
+  --doc-danger: #b91c1c;
+  --doc-danger-bg: rgba(185, 28, 28, 0.08);
+  --doc-focus-bg: rgba(143, 111, 43, 0.07);
+  background-color: var(--doc-bg);
+  color: var(--doc-text);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+.br-doc-paper ::selection {
+  background: rgba(198, 166, 100, 0.35);
+  color: #151518;
+}
+
+.br-doc-dark {
+  --doc-bg: #131316;
+  --doc-surface: #1b1b20;
+  --doc-text: #f5f5f4;
+  --doc-text-soft: #c9cbd1;
+  --doc-text-dim: #888a91;
+  --doc-border: rgba(255, 255, 255, 0.08);
+  --doc-border-strong: rgba(255, 255, 255, 0.18);
+  --doc-accent: #d8be7e;
+  --doc-ok: #5ee9b5;
+  --doc-ok-bg: rgba(0, 187, 127, 0.12);
+  --doc-warn: #d8be7e;
+  --doc-warn-bg: rgba(198, 166, 100, 0.13);
+  --doc-danger: #ff8c8f;
+  --doc-danger-bg: rgba(251, 44, 54, 0.12);
+  --doc-focus-bg: rgba(198, 166, 100, 0.08);
+  background-color: var(--doc-bg);
+  color: var(--doc-text);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+/* Direct editable contentEditable placeholder */
+.br-editable:empty::before {
+  content: attr(data-placeholder);
+  color: var(--doc-text-dim);
+  pointer-events: none;
+}
+
+.br-editable ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+
+.br-editable ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+  margin: 0.25rem 0;
+}
+
+.br-editable p {
+  margin: 0.2rem 0;
+}
+
+/* Side notes rail smooth reveal */
+@keyframes brRailEnter {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.br-rail-enter {
+  animation: brRailEnter 200ms var(--ease-out) both;
+}
+
 /* High-contrast print styling for 1-page Call Sheet and Brief */
 @media print {
+  @page {
+    margin: 14mm 16mm;
+  }
+
   html,
   body {
     background: #ffffff !important;
@@ -396,6 +503,12 @@ select {
     display: none !important;
   }
 
+  .br-studio-canvas {
+    background: #ffffff !important;
+    background-image: none !important;
+    padding: 0 !important;
+  }
+
   .br-print-sheet {
     background: #ffffff !important;
     color: #111111 !important;
@@ -404,11 +517,14 @@ select {
     padding: 0 !important;
     margin: 0 !important;
     max-width: 100% !important;
+    width: 100% !important;
+    border-radius: 0 !important;
   }
 
   .br-print-sheet * {
     color: #111111 !important;
     background: transparent !important;
     border-color: #d4d4d8 !important;
+    box-shadow: none !important;
   }
 }

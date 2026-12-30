@@ -171,12 +171,30 @@ export const ClientLinkSchema = z.object({
 });
 export type ClientLink = z.infer<typeof ClientLinkSchema>;
 
+export const BriefNoteSchema = z.object({
+  id: z.string(),
+  targetDecisionId: z.string().optional(),
+  text: z.string(),
+  createdAt: z.string(),
+});
+export type BriefNote = z.infer<typeof BriefNoteSchema>;
+
+export const BriefSectionSchema = z.object({
+  id: z.string(),
+  heading: z.string(),
+  body: z.string(),
+});
+export type BriefSection = z.infer<typeof BriefSectionSchema>;
+
 export const ProjectSchema = z.object({
   id: z.string(),
   title: z.string(),
   isDesignWork: z.boolean().default(true),
   isSample: z.boolean().default(false),
   sampleLabel: z.string().optional(),
+  briefSummary: z.string().optional(),
+  briefSections: z.array(BriefSectionSchema).optional(),
+  briefNotes: z.array(BriefNoteSchema).optional(),
   messages: z.array(MessageSchema),
   findings: z.array(StoredFindingSchema),
   choices: z.array(ChoiceSchema),

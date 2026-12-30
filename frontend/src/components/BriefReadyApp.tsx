@@ -863,8 +863,60 @@ export function BriefReadyApp() {
         ) : (
           <div key="brief" className={slideClass}>
             <BriefView
+              key={activeProject.id}
               project={activeProject}
               derived={derived}
+              onRenameProject={(title) =>
+                updateActiveProject((p) => ({ ...p, title }))
+              }
+              onUpdateBriefSummary={(briefSummary) =>
+                updateActiveProject((p) => ({ ...p, briefSummary }))
+              }
+              onAddBriefSection={(heading, body) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefSections: [
+                    ...(p.briefSections ?? []),
+                    { id: makeId("sec"), heading, body },
+                  ],
+                }))
+              }
+              onUpdateBriefSection={(id, patch) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefSections: (p.briefSections ?? []).map((sec) =>
+                    sec.id === id ? { ...sec, ...patch } : sec
+                  ),
+                }))
+              }
+              onDeleteBriefSection={(id) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefSections: (p.briefSections ?? []).filter(
+                    (sec) => sec.id !== id
+                  ),
+                }))
+              }
+              onAddBriefNote={(text, targetDecisionId) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefNotes: [
+                    {
+                      id: makeId("note"),
+                      text,
+                      targetDecisionId,
+                      createdAt: new Date().toISOString(),
+                    },
+                    ...(p.briefNotes ?? []),
+                  ],
+                }))
+              }
+              onDeleteBriefNote={(id) =>
+                updateActiveProject((p) => ({
+                  ...p,
+                  briefNotes: (p.briefNotes ?? []).filter((n) => n.id !== id),
+                }))
+              }
               onEditBriefLine={(decision, text) =>
                 updateActiveProject((p) => ({
                   ...p,
