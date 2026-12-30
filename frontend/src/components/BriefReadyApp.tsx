@@ -71,7 +71,6 @@ export function BriefReadyApp() {
   );
   const [step, setStep] = useState<StepKey>("review");
   const [stepDir, setStepDir] = useState<"forward" | "back">("forward");
-  const [askMode, setAskMode] = useState<"message" | "link" | "followup">("message");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [activeDecisionId, setActiveDecisionId] = useState<string | null>(null);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
@@ -137,8 +136,7 @@ export function BriefReadyApp() {
     setPill({ x: bRect.left - cRect.left, w: bRect.width });
   }, [step, activeProject, derived?.openConflicts.length]);
 
-  function goToStep(next: StepKey, modeOverride?: "message" | "link" | "followup") {
-    if (modeOverride) setAskMode(modeOverride);
+  function goToStep(next: StepKey) {
     if (next !== step) {
       setStepDir(STEP_ORDER[next] > STEP_ORDER[step] ? "forward" : "back");
       setStep(next);
@@ -729,12 +727,7 @@ export function BriefReadyApp() {
 
               <button
                 type="button"
-                onClick={() =>
-                  goToStep(
-                    derived.readyToQuote ? "brief" : "ask",
-                    derived.topQuestions.length > 0 ? "message" : "followup"
-                  )
-                }
+                onClick={() => goToStep(derived.readyToQuote ? "brief" : "ask")}
                 className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[#08080a]"
               >
                 {derived.readyToQuote
@@ -828,7 +821,6 @@ export function BriefReadyApp() {
               key={activeProject.id}
               project={activeProject}
               derived={derived}
-              initialMode={askMode}
               onBackToReview={() => goToStep("review")}
               onGoToBrief={() => goToStep("brief")}
               onAddFollowUp={handleAddFollowUp}
@@ -954,7 +946,7 @@ export function BriefReadyApp() {
                 }))
               }
               onExportJson={handleExportActive}
-              onOpenAsk={() => goToStep("ask", "message")}
+              onOpenAsk={() => goToStep("ask")}
               onToast={showToast}
             />
           </div>
