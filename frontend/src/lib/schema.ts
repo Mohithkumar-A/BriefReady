@@ -189,12 +189,14 @@ export type BriefSection = z.infer<typeof BriefSectionSchema>;
 export const ProjectSchema = z.object({
   id: z.string(),
   title: z.string(),
+  clientName: z.string().optional(),
+  preparedBy: z.string().optional(),
   isDesignWork: z.boolean().default(true),
   isSample: z.boolean().default(false),
   sampleLabel: z.string().optional(),
   briefSummary: z.string().optional(),
   briefSections: z.array(BriefSectionSchema).optional(),
-  briefNotes: z.array(BriefNoteSchema).optional(),
+  briefNotes: z.array(BriefNoteSchema).optional(), // kept optional for storage backwards-compat
   messages: z.array(MessageSchema),
   findings: z.array(StoredFindingSchema),
   choices: z.array(ChoiceSchema),

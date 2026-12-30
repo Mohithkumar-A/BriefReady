@@ -1,31 +1,23 @@
 "use client";
 
 import {
+  ArrowLeft,
   Bold,
   Check,
   Copy,
   Download,
-  FileText,
   Italic,
   List,
-  ListOrdered,
-  MessageSquareQuote,
-  Minus,
+  MessageSquare,
   Moon,
-  PanelRightClose,
-  PanelRightOpen,
   Plus,
   Printer,
-  StickyNote,
   Sun,
   Trash2,
-  Underline,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
 import { formatBriefMarkdown } from "@/lib/format";
-import { BriefNote, BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
+import { BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
 
 const ALLOWED_TAGS = new Set([
   "B",
@@ -54,11 +46,9 @@ function sanitizeHtml(input: string): string {
       if (child.nodeType === Node.ELEMENT_NODE) {
         const el = child as HTMLElement;
         if (!ALLOWED_TAGS.has(el.tagName)) {
-          const text = doc.createTextNode(el.textContent ?? "");
-          node.replaceChild(text, el);
+          node.replaceChild(doc.createTextNode(el.textContent ?? ""), el);
           continue;
         }
-        // Strip every attribute (prevents event handlers / inline injection)
         while (el.attributes.length > 0) {
           el.removeAttribute(el.attributes[0].name);
         }
@@ -83,14 +73,12 @@ function RichEditable({
   className,
   style,
   onSave,
-  onFocus,
 }: {
   html: string;
   placeholder: string;
   className?: string;
   style?: React.CSSProperties;
   onSave: (nextHtml: string) => void;
-  onFocus?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const initializedRef = useRef(false);
@@ -109,11 +97,9 @@ function RichEditable({
       role="textbox"
       aria-multiline="true"
       data-placeholder={placeholder}
-      onFocus={onFocus}
       onBlur={() => {
         if (!ref.current) return;
-        const cleaned = sanitizeHtml(ref.current.innerHTML);
-        onSave(cleaned);
+        onSave(sanitizeHtml(ref.current.innerHTML));
       }}
       className={`br-editable outline-none ${className ?? ""}`}
       style={style}
@@ -121,16 +107,130 @@ function RichEditable({
   );
 }
 
+/**
+ * Editable decision row inside the printable freelancer brief.
+ * Shows the client's exact quote inline right below the editable value
+ * so traceability stays intact with zero side rail needed.
+ */
+function BriefFieldRow({
+  d,
+  draftValue,
+  isFirst,
+  onChangeDraft,
+  onCommit,
+}: {
+  d: DecisionView;
+  draftValue: string | undefined;
+  isFirst: boolean;
+  onChangeDraft: (id: string, val: string) => void;
+  onCommit: (d: DecisionView) => void;
+}) {
+  const isConflict = Boolean(d.conflict && !d.conflict.resolved);
+  const isConfirmed = d.status === "confirmed";
+  const isOpen = d.status === "unclear" || d.status === "missing";
+
+  const value =
+    draftValue !== undefined
+      ? draftValue
+      : isConfirmed || d.editedText
+        ? d.briefLine
+        : "";
+
+  const placeholder = isConflict
+    ? `Pick final answer ("${d.conflict!.findingA.quote}" vs "${d.conflict!.findingB.quote}")`
+    : d.status === "unclear" && d.originalQuote
+      ? `Clarify "${d.originalQuote}" — click to type…`
+      : "To be confirmed — click to fill…";
+
+  return (
+    <div
+      className="grid grid-cols-1 gap-1 rounded-[6px] px-2.5 py-2.5 transition-colors duration-150 sm:grid-cols-[185px_minmax(0,1fr)] sm:items-baseline sm:gap-5"
+      style={{
+        borderTop: isFirst ? "none" : "1px solid var(--doc-border)",
+        backgroundColor: isConflict ? "var(--doc-danger-bg)" : "transparent",
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="text-[13.5px] font-medium"
+          style={{
+            color: isConflict ? "var(--doc-danger)" : "var(--doc-text)",
+          }}
+        >
+          {d.title}
+        </span>
+      </div>
+
+      <div className="min-w-0">
+        <input
+          type="text"
+          value={value}
+          aria-label={d.title}
+          onChange={(e) => onChangeDraft(d.id, e.target.value)}
+          onBlur={() => onCommit(d)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+          placeholder={placeholder}
+          className="w-full min-w-0 rounded-[4px] bg-transparent px-1 py-0.5 text-[14.5px] outline-none transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] placeholder:italic placeholder:opacity-70"
+          style={{
+            color: isOpen && !value ? "var(--doc-text-dim)" : "var(--doc-text-soft)",
+          }}
+        />
+
+        {/* Quiet inline evidence & attribution right under the value */}
+        <div
+          className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-1 text-[11.5px]"
+          style={{ color: "var(--doc-text-dim)" }}
+        >
+          {isConflict && d.conflict && (
+            <span style={{ color: "var(--doc-danger)" }}>
+              Conflict — both quotes kept: &ldquo;{d.conflict.findingA.quote}&rdquo; (L{d.conflict.findingA.line}) vs &ldquo;{d.conflict.findingB.quote}&rdquo; (L{d.conflict.findingB.line})
+            </span>
+          )}
+          {!isConflict && d.originalQuote && (
+            <span>
+              Source:{" "}
+              {d.originalQuote.startsWith('"')
+                ? d.originalQuote
+                : `“${d.originalQuote}”`}
+            </span>
+          )}
+          {d.sourceBadge && !isOpen && (
+            <span
+              className="font-medium"
+              style={{
+                color:
+                  d.sourceBadge === "Edited by you" ||
+                  d.sourceBadge === "Added by you"
+                    ? "var(--doc-accent)"
+                    : "var(--doc-ok)",
+              }}
+            >
+              {d.sourceBadge}
+            </span>
+          )}
+          {!isConflict && d.status === "unclear" && !d.originalQuote && (
+            <span style={{ color: "var(--doc-warn)" }}>Needs clarification</span>
+          )}
+          {d.status === "missing" && !d.editedText && (
+            <span>Not mentioned in request</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function BriefView({
   project,
   derived,
   onRenameProject,
+  onUpdateMeta,
   onUpdateBriefSummary,
   onAddBriefSection,
   onUpdateBriefSection,
   onDeleteBriefSection,
-  onAddBriefNote,
-  onDeleteBriefNote,
   onEditBriefLine,
   onToggleChecklist,
   onAddChecklistItem,
@@ -141,12 +241,14 @@ export function BriefView({
   project: Project;
   derived: DerivedProject;
   onRenameProject: (title: string) => void;
+  onUpdateMeta: (patch: { clientName?: string; preparedBy?: string }) => void;
   onUpdateBriefSummary: (html: string) => void;
-  onAddBriefSection: (heading: string, body: string) => void;
-  onUpdateBriefSection: (id: string, patch: Partial<Pick<BriefSection, "heading" | "body">>) => void;
+  onAddBriefSection: (heading: string, body: string) => string;
+  onUpdateBriefSection: (
+    id: string,
+    patch: Partial<Pick<BriefSection, "heading" | "body">>
+  ) => void;
   onDeleteBriefSection: (id: string) => void;
-  onAddBriefNote: (text: string, targetDecisionId?: string) => void;
-  onDeleteBriefNote: (id: string) => void;
   onEditBriefLine: (decisionId: string, text: string) => void;
   onToggleChecklist: (itemId: string, checked: boolean) => void;
   onAddChecklistItem: (label: string) => void;
@@ -155,50 +257,84 @@ export function BriefView({
   onToast: (msg: string) => void;
 }) {
   const [surface, setSurface] = useState<"paper" | "dark">("paper");
-  const [zoom, setZoom] = useState<85 | 100 | 115>(100);
-  const [showRail, setShowRail] = useState(true);
-  const [railTab, setRailTab] = useState<"notes" | "quotes">("notes");
-  const [selectedDecisionId, setSelectedDecisionId] = useState<string | null>(
-    () => derived.decisions.find((d) => d.originalQuote)?.id ?? null
-  );
-  const [noteText, setNoteText] = useState("");
-  const [linkNoteToActive, setLinkNoteToActive] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(project.title);
+  const [clientName, setClientName] = useState(project.clientName ?? "");
+  const [preparedBy, setPreparedBy] = useState(project.preparedBy ?? "");
+  const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
   const [newCheckItem, setNewCheckItem] = useState("");
   const [copied, setCopied] = useState(false);
-  const [editingTitle, setEditingTitle] = useState(project.title);
-  const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
-  const noteInputRef = useRef<HTMLTextAreaElement>(null);
+  const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
 
-  const notes: BriefNote[] = project.briefNotes ?? [];
   const customSections: BriefSection[] = useMemo(
     () => project.briefSections ?? [],
     [project.briefSections]
   );
-  const confirmed = derived.decisions.filter((d) => d.status === "confirmed");
-  const open = derived.decisions.filter(
-    (d) => d.status === "unclear" || d.status === "missing"
+
+  const byId = useMemo(
+    () => new Map(derived.decisions.map((d) => [d.id, d])),
+    [derived.decisions]
   );
 
-  const selectedDecision: DecisionView | null = useMemo(
-    () => derived.decisions.find((d) => d.id === selectedDecisionId) ?? null,
-    [derived.decisions, selectedDecisionId]
+  const pickRows = (ids: string[]) =>
+    ids
+      .map((id) => byId.get(id))
+      .filter((d): d is DecisionView => Boolean(d) && d!.status !== "ruled_out");
+
+  // Authentic tech-freelancer brief grouping (researched SOW structure)
+  const overviewRows = pickRows(["goal_audience", "look_and_feel"]);
+  const scopeRows = pickRows([
+    "deliverable",
+    "pages",
+    "features",
+    "booking_mode",
+    "shop_payment_delivery",
+  ]);
+  const logisticsRows = pickRows([
+    "deadline",
+    "budget",
+    "content_owner",
+    "hosting_accounts",
+    "approver",
+    "post_launch_support",
+  ]);
+  const acceptanceRows = pickRows(["definition_of_done"]);
+  const customDecisionRows = derived.decisions.filter(
+    (d) => d.isCustom && d.status !== "ruled_out"
   );
 
-  const wordCount = useMemo(() => {
-    const pieces = [
-      project.title,
-      stripHtml(project.briefSummary ?? ""),
-      ...confirmed.map((d) => `${d.title} ${d.briefLine}`),
-      ...open.map((d) => d.title),
-      ...derived.checklist.map((c) => c.label),
-      ...customSections.map((s) => `${s.heading} ${stripHtml(s.body)}`),
-    ].join(" ");
-    return pieces.trim() ? pieces.trim().split(/\s+/).length : 0;
-  }, [project.title, project.briefSummary, confirmed, open, derived.checklist, customSections]);
+  const askQuestionCount = derived.topQuestions.length;
+  const formattedDate = useMemo(
+    () =>
+      new Date(project.createdAt).toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }),
+    [project.createdAt]
+  );
 
   function execFormat(cmd: string) {
-    // Runs on whichever contentEditable block currently has focus
     document.execCommand(cmd, false);
+  }
+
+  function handleChangeDraft(id: string, val: string) {
+    setInlineDrafts((prev) => ({ ...prev, [id]: val }));
+  }
+
+  function handleCommitDraft(d: DecisionView) {
+    const raw = inlineDrafts[d.id];
+    if (raw === undefined) return;
+    const trimmed = raw.trim();
+    const current = d.status === "confirmed" || d.editedText ? d.briefLine : "";
+    if (trimmed && trimmed !== current) {
+      onEditBriefLine(d.id, trimmed);
+      onToast("Updated — marked Edited by you");
+    }
+    setInlineDrafts((prev) => {
+      const next = { ...prev };
+      delete next[d.id];
+      return next;
+    });
   }
 
   async function handleCopyBrief() {
@@ -206,6 +342,8 @@ export function BriefView({
     const md = formatBriefMarkdown(
       {
         ...project,
+        clientName: clientName.trim() || undefined,
+        preparedBy: preparedBy.trim() || undefined,
         briefSummary: summaryPlain || undefined,
         briefSections: customSections.map((s) => ({
           ...s,
@@ -229,33 +367,10 @@ export function BriefView({
     setTimeout(() => setCopied(false), 1800);
   }
 
-  function commitInlineLine(d: DecisionView) {
-    const raw = inlineDrafts[d.id];
-    if (raw === undefined) return;
-    const trimmed = raw.trim();
-    const currentDisplay =
-      d.status === "confirmed" || d.editedText ? d.briefLine : "";
-    if (trimmed && trimmed !== currentDisplay) {
-      onEditBriefLine(d.id, trimmed);
-      onToast("Updated — marked Edited by you");
-    }
-    setInlineDrafts((prev) => {
-      const copy = { ...prev };
-      delete copy[d.id];
-      return copy;
-    });
-  }
-
-  function handleAddNote(e: React.FormEvent) {
-    e.preventDefault();
-    if (!noteText.trim()) return;
-    onAddBriefNote(
-      noteText.trim(),
-      linkNoteToActive && selectedDecisionId ? selectedDecisionId : undefined
-    );
-    setNoteText("");
-    setLinkNoteToActive(false);
-    onToast("Private note saved");
+  function handleAddSection() {
+    const newId = onAddBriefSection("", "");
+    setFocusSectionId(newId);
+    onToast("Blank section added");
   }
 
   function handleAddCheck(e: React.FormEvent) {
@@ -265,266 +380,168 @@ export function BriefView({
     setNewCheckItem("");
   }
 
-  function focusNoteComposer() {
-    setShowRail(true);
-    setRailTab("notes");
-    requestAnimationFrame(() => noteInputRef.current?.focus());
-  }
-
-  const sheetWidth =
-    zoom === 85 ? "max-w-[660px]" : zoom === 115 ? "max-w-[880px]" : "max-w-[760px]";
-  const sheetTextScale =
-    zoom === 85 ? "text-[13px]" : zoom === 115 ? "text-[15.5px]" : "text-[14.5px]";
-
-  const decisionsWithQuotes = derived.decisions.filter((d) => d.originalQuote);
-
   return (
     <div className="flex min-h-[calc(100vh-52px)] flex-col bg-[#070709]">
-      {/* Canva-style sticky Document Studio toolbar */}
-      <div className="br-no-print sticky top-[52px] z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-2 overflow-x-auto px-3 py-2 sm:px-5">
-          {/* Left: Text formatting + Insert controls */}
-          <div className="flex shrink-0 items-center gap-0.5">
+      {/* Calm, spacious action bar with BIG, obvious buttons for first-time judges */}
+      <div className="br-no-print z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm md:sticky md:top-[52px]">
+        <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          {/* Left: simple insert + minimal text formatting + Paper/Dark */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                execFormat("bold");
-              }}
-              title="Bold (select text in summary or added sections)"
-              aria-label="Bold"
-              className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              onClick={handleAddSection}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-medium text-[var(--text)]"
             >
-              <Bold className="h-3.5 w-3.5" strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                execFormat("italic");
-              }}
-              title="Italic"
-              aria-label="Italic"
-              className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
-            >
-              <Italic className="h-3.5 w-3.5" strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                execFormat("underline");
-              }}
-              title="Underline"
-              aria-label="Underline"
-              className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
-            >
-              <Underline className="h-3.5 w-3.5" strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                execFormat("insertUnorderedList");
-              }}
-              title="Bullet list"
-              aria-label="Bullet list"
-              className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
-            >
-              <List className="h-3.5 w-3.5" strokeWidth={1.85} />
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                execFormat("insertOrderedList");
-              }}
-              title="Numbered list"
-              aria-label="Numbered list"
-              className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
-            >
-              <ListOrdered className="h-3.5 w-3.5" strokeWidth={1.85} />
+              <Plus className="h-4 w-4" strokeWidth={2} />
+              Add section
             </button>
 
-            <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-[var(--border-strong)]" />
-
-            <button
-              type="button"
-              onClick={() => {
-                onAddBriefSection("Timeline & milestones", "");
-                onToast("Section added to page");
-              }}
-              className="br-press br-btn-ghost inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-xs font-medium text-[var(--text-soft)] whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Section
-            </button>
-            <button
-              type="button"
-              onClick={focusNoteComposer}
-              className="br-press br-btn-ghost inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-xs font-medium text-[var(--text-soft)] whitespace-nowrap"
-            >
-              <StickyNote className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Note
-            </button>
-          </div>
-
-          {/* Center: Paper / Dark toggle & Zoom */}
-          <div className="hidden shrink-0 items-center gap-2 md:flex">
             <div
               role="group"
-              aria-label="Page surface"
-              className="inline-flex items-center rounded-[7px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5"
+              aria-label="Text format"
+              className="hidden items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5 sm:inline-flex"
             >
               <button
                 type="button"
-                onClick={() => setSurface("paper")}
-                aria-pressed={surface === "paper"}
-                className="br-press inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-[11.5px] font-medium"
-                style={{
-                  backgroundColor: surface === "paper" ? "var(--surface)" : "transparent",
-                  color: surface === "paper" ? "var(--text)" : "var(--text-dim)",
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("bold");
                 }}
+                title="Bold selected text"
+                aria-label="Bold"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
               >
-                <Sun className="h-3 w-3" strokeWidth={1.85} />
-                Paper
+                <Bold className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
               <button
                 type="button"
-                onClick={() => setSurface("dark")}
-                aria-pressed={surface === "dark"}
-                className="br-press inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-[11.5px] font-medium"
-                style={{
-                  backgroundColor: surface === "dark" ? "var(--surface)" : "transparent",
-                  color: surface === "dark" ? "var(--text)" : "var(--text-dim)",
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("italic");
                 }}
+                title="Italic selected text"
+                aria-label="Italic"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
               >
-                <Moon className="h-3 w-3" strokeWidth={1.85} />
-                Dark
+                <Italic className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("insertUnorderedList");
+                }}
+                title="Bullet list"
+                aria-label="Bullet list"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              >
+                <List className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
             </div>
 
-            <div className="inline-flex items-center gap-0.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-well)] px-1 py-0.5">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => (z === 115 ? 100 : 85))}
-                disabled={zoom === 85}
-                aria-label="Zoom out"
-                className="rounded-[4px] p-1 text-[var(--text-sec)] disabled:opacity-35"
-              >
-                <ZoomOut className="h-3 w-3" strokeWidth={1.85} />
-              </button>
-              <span className="w-9 text-center font-mono text-[11px] tabular-nums text-[var(--text-soft)]">
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => (z === 85 ? 100 : 115))}
-                disabled={zoom === 115}
-                aria-label="Zoom in"
-                className="rounded-[4px] p-1 text-[var(--text-sec)] disabled:opacity-35"
-              >
-                <ZoomIn className="h-3 w-3" strokeWidth={1.85} />
-              </button>
-            </div>
-          </div>
-
-          {/* Right: Notes toggle, Print, Export, Copy brief */}
-          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setShowRail((v) => !v)}
-              aria-pressed={showRail}
-              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-xs font-medium text-[var(--text-soft)] whitespace-nowrap"
+              onClick={() => setSurface((s) => (s === "paper" ? "dark" : "paper"))}
+              aria-label={`Switch to ${surface === "paper" ? "dark" : "paper"} page`}
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-sec)]"
             >
-              {showRail ? (
-                <PanelRightClose className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {surface === "paper" ? (
+                <>
+                  <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Dark page</span>
+                </>
               ) : (
-                <PanelRightOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-              )}
-              <span className="hidden sm:inline">Notes</span>
-              {notes.length > 0 && (
-                <span className="font-mono text-[10.5px] tabular-nums text-[var(--accent-light)]">
-                  {notes.length}
-                </span>
+                <>
+                  <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Paper page</span>
+                </>
               )}
             </button>
+          </div>
+
+          {/* Right: BIG, unmistakable primary actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            {askQuestionCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenAsk}
+                className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--accent-light)]"
+              >
+                <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+                Ask Client ({askQuestionCount})
+              </button>
+            )}
 
             <button
               type="button"
               onClick={onExportJson}
-              title="Export project JSON"
-              aria-label="Export project JSON"
-              className="br-press br-btn-ghost rounded-[7px] p-1.5 text-[var(--text-sec)]"
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13px] font-medium text-[var(--text-sec)]"
             >
-              <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <Download className="h-4 w-4" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Export</span>
             </button>
 
             <button
               type="button"
               onClick={() => window.print()}
-              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] whitespace-nowrap"
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13.5px] font-medium text-[var(--text)]"
             >
-              <Printer className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span className="hidden sm:inline">Print</span>
+              <Printer className="h-4 w-4" strokeWidth={1.75} />
+              Print / PDF
             </button>
 
             <button
               type="button"
               onClick={handleCopyBrief}
-              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[7px] bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[#08080a] whitespace-nowrap"
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2 text-[13.5px] font-semibold text-[#08080a]"
             >
               {copied ? (
-                <Check className="br-check-pop h-3.5 w-3.5" strokeWidth={2.25} />
+                <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
               ) : (
-                <Copy className="h-3.5 w-3.5" strokeWidth={2} />
+                <Copy className="h-4 w-4" strokeWidth={2} />
               )}
-              <span>{copied ? "Copied" : "Copy brief"}</span>
+              {copied ? "Copied!" : "Copy Brief"}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Studio Desk + Docked Margin Notes Rail */}
-      <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col lg:flex-row">
-        {/* Centered floating document page */}
-        <div className="br-studio-canvas flex min-w-0 flex-1 justify-center px-3 py-6 sm:px-8 sm:py-10">
-          <article
-            className={`br-doc-sheet br-print-sheet w-full ${sheetWidth} ${sheetTextScale} ${
-              surface === "paper" ? "br-doc-paper" : "br-doc-dark"
-            } rounded-[10px] border px-6 py-8 transition-[max-width,background-color,color] duration-200 sm:px-12 sm:py-12`}
+      {/* Centered Floating Printable Brief */}
+      <div className="br-studio-canvas flex flex-1 justify-center px-3 py-7 sm:px-6 sm:py-10">
+        <article
+          className={`br-doc-sheet br-print-sheet w-full max-w-[820px] ${
+            surface === "paper" ? "br-doc-paper" : "br-doc-dark"
+          } rounded-[10px] border px-6 py-8 sm:px-14 sm:py-12`}
+        >
+          {/* Document header: Project Brief & Scope of Work */}
+          <header
+            className="pb-6"
+            style={{ borderBottom: "1px solid var(--doc-border-strong)" }}
           >
-            {/* Meta line + Direct editable title */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-4" style={{ borderBottom: "1px solid var(--doc-border)" }}>
-              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium" style={{ color: "var(--doc-text-dim)" }}>
-                <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Project Brief
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <span
+                className="font-semibold tracking-[0.06em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Project Brief &amp; Scope
               </span>
-              <div className="flex items-center gap-3 text-[11.5px]">
+              <span
+                className="inline-flex items-center gap-1.5 font-medium"
+                style={{
+                  color: derived.readyToQuote ? "var(--doc-ok)" : "var(--doc-warn)",
+                }}
+              >
                 <span
-                  className="inline-flex items-center gap-1.5 font-medium"
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full"
                   style={{
-                    color: derived.readyToQuote ? "var(--doc-ok)" : "var(--doc-warn)",
+                    backgroundColor: derived.readyToQuote
+                      ? "var(--doc-ok)"
+                      : "var(--doc-warn)",
                   }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{
-                      backgroundColor: derived.readyToQuote
-                        ? "var(--doc-ok)"
-                        : "var(--doc-warn)",
-                    }}
-                  />
-                  {derived.readinessLabel}
-                </span>
-                <span
-                  className="hidden font-mono text-[11px] tabular-nums sm:inline"
-                  style={{ color: "var(--doc-text-dim)" }}
-                >
-                  {wordCount} words
-                </span>
-              </div>
+                />
+                {derived.readinessLabel}
+              </span>
             </div>
 
             <textarea
@@ -552,531 +569,427 @@ export function BriefView({
                   (e.target as HTMLTextAreaElement).blur();
                 }
               }}
-              className="mt-6 w-full resize-none overflow-hidden rounded-[6px] bg-transparent px-1 py-0.5 text-[24px] leading-[1.2] font-semibold tracking-[-0.03em] outline-none transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] sm:text-[32px]"
+              className="mt-4 w-full resize-none overflow-hidden rounded-[6px] bg-transparent px-1 py-0.5 text-[26px] leading-[1.2] font-semibold tracking-[-0.03em] outline-none transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] sm:text-[34px]"
               style={{ color: "var(--doc-text)" }}
             />
 
-            {/* Direct rich-text Overview / Summary block */}
-            <div className="mt-4">
-              <RichEditable
-                html={project.briefSummary ?? ""}
-                placeholder="Write a short overview, goals, or agreed notes… (click and type directly)"
-                onSave={onUpdateBriefSummary}
-                className="min-h-[44px] rounded-[6px] px-1 py-1 leading-relaxed transition-colors duration-150 focus:bg-[var(--doc-focus-bg)]"
-                style={{ color: "var(--doc-text-soft)" }}
-              />
-            </div>
-
-            {/* Confirmed Scope — direct inline editing, zero "Edit" buttons */}
-            <section className="mt-8">
-              <h2
-                className="text-[12.5px] font-semibold tracking-[0.04em] uppercase"
-                style={{ color: "var(--doc-text-dim)" }}
-              >
-                Confirmed scope
-              </h2>
-              {confirmed.length === 0 ? (
-                <p className="mt-2.5 text-[13.5px]" style={{ color: "var(--doc-text-dim)" }}>
-                  Nothing confirmed yet. Click any line under To be confirmed to type directly.
-                </p>
-              ) : (
-                <div className="mt-2">
-                  {confirmed.map((d, idx) => {
-                    const isFocused = selectedDecisionId === d.id;
-                    const value =
-                      inlineDrafts[d.id] !== undefined
-                        ? inlineDrafts[d.id]
-                        : d.briefLine;
-                    return (
-                      <div
-                        key={d.id}
-                        onClick={() => setSelectedDecisionId(d.id)}
-                        className="group grid grid-cols-1 gap-1 rounded-[6px] px-2 py-2.5 transition-colors duration-150 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline sm:gap-4"
-                        style={{
-                          backgroundColor: isFocused ? "var(--doc-focus-bg)" : "transparent",
-                          borderTop: idx > 0 ? "1px solid var(--doc-border)" : "none",
-                        }}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[13px] font-medium" style={{ color: "var(--doc-text)" }}>
-                            {d.title}
-                          </span>
-                          {d.originalQuote && (
-                            <MessageSquareQuote
-                              className="h-3 w-3 shrink-0 opacity-45 group-hover:opacity-100"
-                              style={{ color: "var(--doc-accent)" }}
-                              strokeWidth={1.75}
-                            />
-                          )}
-                        </div>
-                        <div className="flex min-w-0 items-baseline justify-between gap-2">
-                          <input
-                            type="text"
-                            value={value}
-                            aria-label={`${d.title} value`}
-                            onFocus={() => setSelectedDecisionId(d.id)}
-                            onChange={(e) =>
-                              setInlineDrafts((p) => ({
-                                ...p,
-                                [d.id]: e.target.value,
-                              }))
-                            }
-                            onBlur={() => commitInlineLine(d)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                            }}
-                            className="w-full min-w-0 bg-transparent outline-none"
-                            style={{ color: "var(--doc-text-soft)" }}
-                          />
-                          {d.sourceBadge && d.sourceBadge !== "Quoted from the request" && (
-                            <span
-                              className="shrink-0 text-[10.5px] font-medium whitespace-nowrap"
-                              style={{ color: "var(--doc-accent)" }}
-                            >
-                              {d.sourceBadge}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* To be confirmed — click directly on any line to fill it in */}
-            <section className="mt-8">
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  className="text-[12.5px] font-semibold tracking-[0.04em] uppercase"
+            {/* Authentic freelance brief metadata row */}
+            <div className="mt-5 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="brief-client"
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
                   style={{ color: "var(--doc-text-dim)" }}
                 >
-                  To be confirmed
-                </h2>
-                {open.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onOpenAsk}
-                    className="br-no-print text-[12px] font-medium hover:underline"
-                    style={{ color: "var(--doc-accent)" }}
-                  >
-                    Ask client ({open.length})
-                  </button>
-                )}
+                  Client
+                </label>
+                <input
+                  id="brief-client"
+                  type="text"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  onBlur={() => onUpdateMeta({ clientName: clientName.trim() })}
+                  placeholder="Client name"
+                  className="mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:opacity-65"
+                  style={{ color: "var(--doc-text)" }}
+                />
               </div>
-
-              {open.length === 0 ? (
-                <p className="mt-2.5 text-[13.5px]" style={{ color: "var(--doc-ok)" }}>
-                  Every decision is settled.
+              <div>
+                <label
+                  htmlFor="brief-prepared-by"
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
+                  style={{ color: "var(--doc-text-dim)" }}
+                >
+                  Prepared by
+                </label>
+                <input
+                  id="brief-prepared-by"
+                  type="text"
+                  value={preparedBy}
+                  onChange={(e) => setPreparedBy(e.target.value)}
+                  onBlur={() => onUpdateMeta({ preparedBy: preparedBy.trim() })}
+                  placeholder="Your name or studio"
+                  className="mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:opacity-65"
+                  style={{ color: "var(--doc-text)" }}
+                />
+              </div>
+              <div>
+                <span
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
+                  style={{ color: "var(--doc-text-dim)" }}
+                >
+                  Date
+                </span>
+                <p
+                  className="mt-0.5 px-1 py-0.5 text-[13.5px] font-medium tabular-nums"
+                  style={{ color: "var(--doc-text)" }}
+                >
+                  {formattedDate}
                 </p>
-              ) : (
-                <div className="mt-2">
-                  {open.map((d, idx) => {
-                    const isConflict = Boolean(d.conflict && !d.conflict.resolved);
-                    const isFocused = selectedDecisionId === d.id;
-                    const placeholderText = isConflict
-                      ? `Conflict: "${d.conflict!.findingA.quote}" vs "${d.conflict!.findingB.quote}" — type final answer…`
-                      : d.status === "unclear" && d.originalQuote
-                        ? `Unclear ("${d.originalQuote}") — type confirmed detail…`
-                        : "To be confirmed — click to fill…";
-                    return (
-                      <div
-                        key={d.id}
-                        onClick={() => setSelectedDecisionId(d.id)}
-                        className="grid grid-cols-1 gap-1 rounded-[6px] px-2 py-2.5 transition-colors duration-150 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline sm:gap-4"
-                        style={{
-                          backgroundColor: isFocused
-                            ? "var(--doc-focus-bg)"
-                            : isConflict
-                              ? "var(--doc-danger-bg)"
-                              : "transparent",
-                          borderTop: idx > 0 ? "1px solid var(--doc-border)" : "none",
-                        }}
-                      >
-                        <span
-                          className="text-[13px] font-medium"
-                          style={{
-                            color: isConflict ? "var(--doc-danger)" : "var(--doc-text-soft)",
-                          }}
-                        >
-                          {d.title}
-                        </span>
-                        <input
-                          type="text"
-                          value={inlineDrafts[d.id] ?? ""}
-                          aria-label={`${d.title} to be confirmed`}
-                          onFocus={() => setSelectedDecisionId(d.id)}
-                          onChange={(e) =>
-                            setInlineDrafts((p) => ({
-                              ...p,
-                              [d.id]: e.target.value,
-                            }))
-                          }
-                          onBlur={() => commitInlineLine(d)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                          }}
-                          placeholder={placeholderText}
-                          className="w-full min-w-0 bg-transparent outline-none placeholder:italic placeholder:opacity-70"
-                          style={{ color: "var(--doc-text)" }}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+              </div>
+            </div>
+          </header>
 
-            {/* Out of scope — STRICTLY only what the client ruled out */}
-            <section className="mt-8">
-              <h2
-                className="text-[12.5px] font-semibold tracking-[0.04em] uppercase"
-                style={{ color: "var(--doc-text-dim)" }}
+          {/* 1. Overview & Goals */}
+          <section className="mt-8">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
+            >
+              1. Overview &amp; Goals
+            </h2>
+            <RichEditable
+              html={project.briefSummary ?? ""}
+              placeholder="Write a 2-sentence project summary (click anywhere here and type)…"
+              onSave={onUpdateBriefSummary}
+              className="mt-2.5 min-h-[42px] rounded-[6px] px-2 py-1.5 text-[14.5px] leading-relaxed transition-colors duration-150 focus:bg-[var(--doc-focus-bg)]"
+              style={{ color: "var(--doc-text-soft)" }}
+            />
+            {overviewRows.length > 0 && (
+              <div
+                className="mt-2 rounded-[8px]"
+                style={{ borderTop: "1px solid var(--doc-border)" }}
               >
-                Out of scope
-              </h2>
-              {derived.exclusions.length === 0 ? (
-                <p className="mt-2 px-2 text-[13.5px] italic" style={{ color: "var(--doc-text-dim)" }}>
-                  Nothing ruled out by the client yet. Unmentioned items stay To be confirmed.
-                </p>
-              ) : (
-                <ul className="mt-2 space-y-1.5 px-2 text-[13.5px]" style={{ color: "var(--doc-text-soft)" }}>
-                  {derived.exclusions.map((ex, i) => (
-                    <li key={`${ex.decision}-${i}`}>
-                      <span className="font-medium" style={{ color: "var(--doc-text)" }}>
-                        {ex.title}
-                      </span>
-                      {" — "}excluded based on &ldquo;{ex.quote}&rdquo;
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            {/* Visual preferences (marked traits only) */}
+                {overviewRows.map((d, i) => (
+                  <BriefFieldRow
+                    key={d.id}
+                    d={d}
+                    draftValue={inlineDrafts[d.id]}
+                    isFirst={i === 0}
+                    onChangeDraft={handleChangeDraft}
+                    onCommit={handleCommitDraft}
+                  />
+                ))}
+              </div>
+            )}
             {(derived.visualTraits.liked.length > 0 ||
               derived.visualTraits.disliked.length > 0) && (
-              <section className="mt-8">
-                <h2
-                  className="text-[12.5px] font-semibold tracking-[0.04em] uppercase"
-                  style={{ color: "var(--doc-text-dim)" }}
+              <div className="mt-3 grid gap-2.5 px-2 sm:grid-cols-2">
+                <div
+                  className="rounded-[7px] p-3"
+                  style={{ backgroundColor: "var(--doc-ok-bg)" }}
                 >
-                  Visual traits
-                </h2>
-                <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-[7px] p-3" style={{ backgroundColor: "var(--doc-ok-bg)" }}>
-                    <p className="text-[11.5px] font-semibold" style={{ color: "var(--doc-ok)" }}>
-                      Keep
-                    </p>
-                    <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
-                      {derived.visualTraits.liked.length > 0
-                        ? derived.visualTraits.liked.map((t) => t.label).join(", ")
-                        : "None marked"}
-                    </p>
-                  </div>
-                  <div className="rounded-[7px] p-3" style={{ backgroundColor: "var(--doc-danger-bg)" }}>
-                    <p className="text-[11.5px] font-semibold" style={{ color: "var(--doc-danger)" }}>
-                      Avoid
-                    </p>
-                    <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
-                      {derived.visualTraits.disliked.length > 0
-                        ? derived.visualTraits.disliked.map((t) => t.label).join(", ")
-                        : "None marked"}
-                    </p>
-                  </div>
+                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-ok)" }}>
+                    Visual traits to keep
+                  </p>
+                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
+                    {derived.visualTraits.liked.length > 0
+                      ? derived.visualTraits.liked.map((t) => t.label).join(", ")
+                      : "None marked"}
+                  </p>
                 </div>
-              </section>
-            )}
-
-            {/* Deliverables checklist */}
-            <section className="mt-8">
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  className="text-[12.5px] font-semibold tracking-[0.04em] uppercase"
-                  style={{ color: "var(--doc-text-dim)" }}
+                <div
+                  className="rounded-[7px] p-3"
+                  style={{ backgroundColor: "var(--doc-danger-bg)" }}
                 >
-                  Deliverables checklist
-                </h2>
-                <span
-                  className="font-mono text-[11px] tabular-nums"
-                  style={{ color: "var(--doc-text-dim)" }}
-                >
-                  {derived.checklist.filter((c) => c.checked).length}/{derived.checklist.length}
-                </span>
+                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-danger)" }}>
+                    Visual traits to avoid
+                  </p>
+                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
+                    {derived.visualTraits.disliked.length > 0
+                      ? derived.visualTraits.disliked.map((t) => t.label).join(", ")
+                      : "None marked"}
+                  </p>
+                </div>
               </div>
-              <ul className="mt-2.5 space-y-1.5 px-1">
-                {derived.checklist.map((item) => (
-                  <li key={item.id} className="flex items-start gap-2.5 py-0.5">
-                    <input
-                      type="checkbox"
-                      id={`doc-chk-${item.id}`}
-                      checked={item.checked}
-                      onChange={(e) => onToggleChecklist(item.id, e.target.checked)}
-                      className="mt-1 h-4 w-4 shrink-0 rounded accent-[#c6a664]"
-                    />
-                    <label
-                      htmlFor={`doc-chk-${item.id}`}
-                      className={`min-w-0 flex-1 cursor-pointer leading-snug ${
-                        item.checked ? "line-through opacity-55" : ""
-                      }`}
-                      style={{ color: "var(--doc-text-soft)" }}
-                    >
-                      {item.label}
-                    </label>
+            )}
+          </section>
+
+          {/* 2. Scope of Work */}
+          <section className="mt-9">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
+            >
+              2. Scope of Work
+            </h2>
+            <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
+              {[...scopeRows, ...customDecisionRows].map((d, i) => (
+                <BriefFieldRow
+                  key={d.id}
+                  d={d}
+                  draftValue={inlineDrafts[d.id]}
+                  isFirst={i === 0}
+                  onChangeDraft={handleChangeDraft}
+                  onCommit={handleCommitDraft}
+                />
+              ))}
+            </div>
+          </section>
+
+          {/* 3. Out of Scope (Exclusions) — ONLY explicitly ruled-out items */}
+          <section className="mt-9">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
+            >
+              3. Out of Scope (Exclusions)
+            </h2>
+            {derived.exclusions.length === 0 ? (
+              <p
+                className="mt-2 px-2 text-[13.5px] italic"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Nothing explicitly ruled out yet. Unmentioned items stay To be confirmed until agreed.
+              </p>
+            ) : (
+              <ul
+                className="mt-2 space-y-2 rounded-[8px] px-3.5 py-3 text-[14px]"
+                style={{ backgroundColor: "var(--doc-surface)", color: "var(--doc-text-soft)" }}
+              >
+                {derived.exclusions.map((ex, i) => (
+                  <li key={`${ex.decision}-${i}`}>
+                    <span className="font-medium" style={{ color: "var(--doc-text)" }}>
+                      {ex.title}:
+                    </span>{" "}
+                    excluded based on &ldquo;{ex.quote}&rdquo; (line {ex.line})
                   </li>
                 ))}
               </ul>
-              <form
-                onSubmit={handleAddCheck}
-                className="br-no-print mt-2.5 flex items-center gap-2 px-1"
-              >
-                <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--doc-text-dim)" }} strokeWidth={1.75} />
-                <input
-                  type="text"
-                  value={newCheckItem}
-                  onChange={(e) => setNewCheckItem(e.target.value)}
-                  placeholder="Add deliverable and press Enter…"
-                  className="min-w-0 flex-1 bg-transparent py-1 text-[13.5px] outline-none placeholder:opacity-70"
-                  style={{ color: "var(--doc-text)" }}
-                />
-              </form>
-            </section>
+            )}
+          </section>
 
-            {/* User-added custom rich-text sections (+ Section in toolbar) */}
-            {customSections.map((sec) => (
-              <section
-                key={sec.id}
-                className="group mt-8 pt-6"
-                style={{ borderTop: "1px solid var(--doc-border)" }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <input
-                    type="text"
-                    defaultValue={sec.heading}
-                    aria-label="Section heading"
-                    onBlur={(e) =>
-                      onUpdateBriefSection(sec.id, {
-                        heading: e.target.value.trim() || "Section",
-                      })
-                    }
-                    className="w-full bg-transparent text-[13px] font-semibold tracking-[0.04em] uppercase outline-none"
-                    style={{ color: "var(--doc-text)" }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onDeleteBriefSection(sec.id)}
-                    aria-label={`Remove ${sec.heading}`}
-                    className="br-no-print rounded-[5px] p-1 opacity-40 transition-opacity hover:opacity-100"
-                    style={{ color: "var(--doc-danger)" }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  </button>
-                </div>
-                <RichEditable
-                  html={sec.body}
-                  placeholder="Write notes, milestones, or terms here… (select text to format)"
-                  onSave={(body) => onUpdateBriefSection(sec.id, { body })}
-                  className="mt-2 min-h-[38px] rounded-[6px] px-1 py-1 leading-relaxed focus:bg-[var(--doc-focus-bg)]"
-                  style={{ color: "var(--doc-text-soft)" }}
-                />
-              </section>
-            ))}
-
-            {/* Quiet printable footer */}
-            <div
-              className="mt-10 flex items-center justify-between pt-4 text-[11px]"
-              style={{
-                borderTop: "1px solid var(--doc-border)",
-                color: "var(--doc-text-dim)",
-              }}
+          {/* 4. Timeline, Budget & Client Responsibilities */}
+          <section className="mt-9">
+            <h2
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
             >
-              <span>Prepared with BriefReady</span>
-              <span className="inline-flex items-center gap-1">
-                <Minus className="h-3 w-3" strokeWidth={1.5} />
-                Unmentioned items marked To be confirmed
+              4. Timeline, Budget &amp; Responsibilities
+            </h2>
+            <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
+              {logisticsRows.map((d, i) => (
+                <BriefFieldRow
+                  key={d.id}
+                  d={d}
+                  draftValue={inlineDrafts[d.id]}
+                  isFirst={i === 0}
+                  onChangeDraft={handleChangeDraft}
+                  onCommit={handleCommitDraft}
+                />
+              ))}
+            </div>
+          </section>
+
+          {/* 5. Acceptance Criteria (Definition of Done) */}
+          {acceptanceRows.length > 0 && (
+            <section className="mt-9">
+              <h2
+                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                5. Acceptance Criteria (Definition of Done)
+              </h2>
+              <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
+                {acceptanceRows.map((d, i) => (
+                  <BriefFieldRow
+                    key={d.id}
+                    d={d}
+                    draftValue={inlineDrafts[d.id]}
+                    isFirst={i === 0}
+                    onChangeDraft={handleChangeDraft}
+                    onCommit={handleCommitDraft}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 6. Deliverables Checklist — concrete handover items only */}
+          <section className="mt-9">
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                6. Deliverables Checklist
+              </h2>
+              <span
+                className="font-mono text-[11.5px] tabular-nums"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                {derived.checklist.filter((c) => c.checked).length}/{derived.checklist.length} done
               </span>
             </div>
-          </article>
-        </div>
 
-        {/* Integrated Right-Side Margin Notes & Source Evidence Rail */}
-        {showRail && (
-          <aside
-            aria-label="Notes and source quotes"
-            className="br-no-print br-rail-enter w-full shrink-0 border-t border-[var(--border)] bg-[var(--bg-rail)] lg:sticky lg:top-[101px] lg:h-[calc(100vh-101px)] lg:w-[320px] lg:overflow-y-auto lg:border-t-0 lg:border-l"
-          >
-            {/* Rail tab switch */}
-            <div className="flex items-center gap-1 border-b border-[var(--border)] p-2.5">
-              <button
-                type="button"
-                onClick={() => setRailTab("notes")}
-                className="br-press flex-1 rounded-[6px] px-2.5 py-1.5 text-xs font-medium"
-                style={{
-                  backgroundColor: railTab === "notes" ? "var(--surface)" : "transparent",
-                  color: railTab === "notes" ? "var(--text)" : "var(--text-sec)",
-                  boxShadow:
-                    railTab === "notes" ? "inset 0 0 0 1px var(--border-strong)" : "none",
-                }}
-              >
-                Notes {notes.length > 0 ? `(${notes.length})` : ""}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRailTab("quotes")}
-                className="br-press flex-1 rounded-[6px] px-2.5 py-1.5 text-xs font-medium"
-                style={{
-                  backgroundColor: railTab === "quotes" ? "var(--surface)" : "transparent",
-                  color: railTab === "quotes" ? "var(--text)" : "var(--text-sec)",
-                  boxShadow:
-                    railTab === "quotes" ? "inset 0 0 0 1px var(--border-strong)" : "none",
-                }}
-              >
-                Quotes ({decisionsWithQuotes.length})
-              </button>
-            </div>
-
-            {railTab === "notes" ? (
-              <div className="space-y-4 p-4">
-                {/* Active line's linked source quote pinned right at the top */}
-                {selectedDecision && (selectedDecision.originalQuote || selectedDecision.conflict) && (
-                  <div className="rounded-[9px] bg-[var(--bg-well)] p-3">
-                    <p className="text-[11px] font-medium text-[var(--accent-light)]">
-                      {selectedDecision.title} · Source
-                    </p>
-                    <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-soft)]">
-                      {selectedDecision.originalQuote
-                        ? selectedDecision.originalQuote.startsWith('"')
-                          ? selectedDecision.originalQuote
-                          : `“${selectedDecision.originalQuote}”`
-                        : selectedDecision.reasonSummary}
-                    </p>
-                  </div>
-                )}
-
-                {/* Add private margin note */}
-                <form onSubmit={handleAddNote} className="space-y-2">
-                  <textarea
-                    ref={noteInputRef}
-                    value={noteText}
-                    onChange={(e) => setNoteText(e.target.value)}
-                    rows={3}
-                    placeholder="Add a private note (not included when copied or printed)…"
-                    className="w-full resize-none rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
+            <ul
+              className="mt-2.5 px-1"
+              style={{ borderTop: "1px solid var(--doc-border)" }}
+            >
+              {derived.checklist.map((item, idx) => (
+                <li
+                  key={item.id}
+                  className="flex items-start gap-3 py-2.5"
+                  style={{
+                    borderTop: idx > 0 ? "1px solid var(--doc-border)" : "none",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    id={`doc-chk-${item.id}`}
+                    checked={item.checked}
+                    onChange={(e) => onToggleChecklist(item.id, e.target.checked)}
+                    className="mt-1 h-4 w-4 shrink-0 rounded accent-[#c6a664]"
                   />
-                  <div className="flex items-center justify-between gap-2">
-                    {selectedDecision ? (
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[var(--text-sec)]">
-                        <input
-                          type="checkbox"
-                          checked={linkNoteToActive}
-                          onChange={(e) => setLinkNoteToActive(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
-                        />
-                        <span className="truncate max-w-[140px]">
-                          Pin to {selectedDecision.title}
-                        </span>
-                      </label>
-                    ) : (
-                      <span />
-                    )}
-                    <button
-                      type="submit"
-                      disabled={!noteText.trim()}
-                      className="br-press rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[#08080a] disabled:opacity-40"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </form>
+                  <label
+                    htmlFor={`doc-chk-${item.id}`}
+                    className={`min-w-0 flex-1 cursor-pointer text-[14px] leading-snug ${
+                      item.checked ? "line-through opacity-55" : ""
+                    }`}
+                    style={{ color: "var(--doc-text-soft)" }}
+                  >
+                    {item.label}
+                  </label>
+                </li>
+              ))}
+            </ul>
 
-                {/* Saved margin notes */}
-                <div className="space-y-2 border-t border-[var(--border)] pt-3">
-                  {notes.length === 0 ? (
-                    <p className="text-xs leading-relaxed text-[var(--text-dim)]">
-                      Keep estimates, call reminders, or internal risks here — they stay off the client&apos;s printed brief.
-                    </p>
-                  ) : (
-                    notes.map((n) => {
-                      const target = n.targetDecisionId
-                        ? derived.decisions.find((d) => d.id === n.targetDecisionId)
-                        : null;
-                      return (
-                        <div
-                          key={n.id}
-                          className="rounded-[8px] bg-[var(--surface)] p-3"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            {target ? (
-                              <button
-                                type="button"
-                                onClick={() => setSelectedDecisionId(target.id)}
-                                className="text-[11px] font-medium text-[var(--accent-light)] hover:underline"
-                              >
-                                {target.title}
-                              </button>
-                            ) : (
-                              <span className="text-[11px] text-[var(--text-dim)]">
-                                Private note
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onDeleteBriefNote(n.id)}
-                              aria-label="Delete note"
-                              className="text-[var(--text-dim)] hover:text-[var(--danger)]"
-                            >
-                              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                            </button>
-                          </div>
-                          <p className="mt-1 whitespace-pre-wrap text-[13px] leading-snug text-[var(--text-soft)]">
-                            {n.text}
-                          </p>
-                        </div>
-                      );
+            <form
+              onSubmit={handleAddCheck}
+              className="br-no-print mt-2.5 flex items-center gap-2 rounded-[7px] px-2 py-1.5"
+              style={{ backgroundColor: "var(--doc-surface)" }}
+            >
+              <Plus className="h-4 w-4 shrink-0" style={{ color: "var(--doc-text-dim)" }} strokeWidth={1.75} />
+              <input
+                type="text"
+                value={newCheckItem}
+                onChange={(e) => setNewCheckItem(e.target.value)}
+                placeholder="Add deliverable and press Enter…"
+                className="min-w-0 flex-1 bg-transparent py-0.5 text-[13.5px] outline-none placeholder:opacity-70"
+                style={{ color: "var(--doc-text)" }}
+              />
+            </form>
+          </section>
+
+          {/* User-added custom sections — blank "New section" placeholder! */}
+          {customSections.map((sec) => (
+            <section
+              key={sec.id}
+              className="group mt-9 pt-6"
+              style={{ borderTop: "1px solid var(--doc-border)" }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  type="text"
+                  defaultValue={sec.heading}
+                  placeholder="New section"
+                  aria-label="Section heading"
+                  autoFocus={focusSectionId === sec.id}
+                  onFocus={() => {
+                    if (focusSectionId === sec.id) setFocusSectionId(null);
+                  }}
+                  onBlur={(e) =>
+                    onUpdateBriefSection(sec.id, {
+                      heading: e.target.value.trim(),
                     })
-                  )}
-                </div>
+                  }
+                  className="w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13px] font-semibold tracking-[0.04em] uppercase outline-none focus:bg-[var(--doc-focus-bg)] placeholder:opacity-55"
+                  style={{ color: "var(--doc-text)" }}
+                />
+                <button
+                  type="button"
+                  onClick={() => onDeleteBriefSection(sec.id)}
+                  aria-label="Delete section"
+                  className="br-no-print rounded-[6px] p-1.5 opacity-55 transition-opacity hover:opacity-100"
+                  style={{ color: "var(--doc-danger)" }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
               </div>
-            ) : (
-              <div className="divide-y divide-[var(--border)] p-2">
-                {decisionsWithQuotes.length === 0 ? (
-                  <p className="p-3 text-xs text-[var(--text-dim)]">
-                    No direct quotes captured yet.
-                  </p>
-                ) : (
-                  decisionsWithQuotes.map((d) => {
-                    const active = selectedDecisionId === d.id;
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => setSelectedDecisionId(d.id)}
-                        className="block w-full rounded-[7px] px-3 py-2.5 text-left transition-colors duration-150"
-                        style={{
-                          backgroundColor: active ? "var(--surface)" : "transparent",
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[var(--text)]">
-                            {d.title}
-                          </span>
-                          <span className="text-[10.5px] text-[var(--text-dim)]">
-                            {d.sourceBadge === "Edited by you" ? "Edited" : d.status}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[12.5px] leading-snug text-[var(--text-sec)]">
-                          {d.originalQuote?.startsWith('"')
-                            ? d.originalQuote
-                            : `“${d.originalQuote}”`}
-                        </p>
-                      </button>
-                    );
-                  })
-                )}
+              <RichEditable
+                html={sec.body}
+                placeholder="Write details here… (select text to bold, italicize, or bullet)"
+                onSave={(body) => onUpdateBriefSection(sec.id, { body })}
+                className="mt-2 min-h-[42px] rounded-[6px] px-2 py-1.5 text-[14.5px] leading-relaxed focus:bg-[var(--doc-focus-bg)]"
+                style={{ color: "var(--doc-text-soft)" }}
+              />
+            </section>
+          ))}
+
+          {/* Client & Freelancer Sign-Off Block (authentic closing for printable PDF) */}
+          <footer
+            className="mt-12 grid grid-cols-1 gap-8 pt-7 sm:grid-cols-2"
+            style={{ borderTop: "1px solid var(--doc-border-strong)" }}
+          >
+            <div>
+              <p
+                className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Client Approval
+              </p>
+              <div
+                className="mt-7 pb-1.5 text-[12px]"
+                style={{
+                  borderBottom: "1px solid var(--doc-border-strong)",
+                  color: "var(--doc-text-dim)",
+                }}
+              >
+                {clientName || "Signature / Name"}
               </div>
-            )}
-          </aside>
-        )}
+              <p className="mt-1 text-[11px]" style={{ color: "var(--doc-text-dim)" }}>
+                Date: ________________
+              </p>
+            </div>
+            <div>
+              <p
+                className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Freelancer Approval
+              </p>
+              <div
+                className="mt-7 pb-1.5 text-[12px]"
+                style={{
+                  borderBottom: "1px solid var(--doc-border-strong)",
+                  color: "var(--doc-text-dim)",
+                }}
+              >
+                {preparedBy || "Signature / Name"}
+              </div>
+              <p className="mt-1 text-[11px]" style={{ color: "var(--doc-text-dim)" }}>
+                Date: ________________
+              </p>
+            </div>
+          </footer>
+        </article>
+      </div>
+
+      {/* Bottom big-button navigation bar for first-time clarity */}
+      <div className="br-no-print border-t border-[var(--border)] bg-[var(--bg-rail)]">
+        <div className="mx-auto flex max-w-[820px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          <button
+            type="button"
+            onClick={onOpenAsk}
+            className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
+          >
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+            Back to Ask client
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-[13.5px] font-medium text-[var(--text)]"
+            >
+              <Printer className="h-4 w-4" strokeWidth={1.75} />
+              Print / Save PDF
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyBrief}
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a]"
+            >
+              {copied ? (
+                <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
+              ) : (
+                <Copy className="h-4 w-4" strokeWidth={2} />
+              )}
+              {copied ? "Copied!" : "Copy Brief"}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

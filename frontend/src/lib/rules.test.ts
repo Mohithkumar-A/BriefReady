@@ -178,6 +178,19 @@ describe("6-rule deterministic label engine", () => {
     expect(budget.originalQuote).toContain("45,000");
   });
 
+  it("Builds a meaningful Deliverables Checklist without meta fields", () => {
+    const project = makeProject(
+      "Need a clinic website for local families. We don't need online booking, just a contact form and WhatsApp button. Budget is ₹45,000."
+    );
+    const derived = deriveProject(project);
+    const labels = derived.checklist.map((c) => c.label.toLowerCase());
+    expect(labels.some((l) => l.includes("clinic website"))).toBe(true);
+    expect(labels.some((l) => l.includes("contact form"))).toBe(true);
+    expect(labels.some((l) => l.includes("whatsapp button"))).toBe(true);
+    expect(labels.some((l) => l.includes("budget"))).toBe(false);
+    expect(labels.some((l) => l.includes("local families"))).toBe(false);
+  });
+
   it("Detects sensitive details (passwords, API keys, card numbers)", () => {
     expect(detectSensitiveData("password: supersecret123")).toHaveLength(1);
     expect(detectSensitiveData("Build a modern website quickly")).toHaveLength(0);

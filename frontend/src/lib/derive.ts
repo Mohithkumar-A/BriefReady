@@ -502,7 +502,8 @@ export function deriveProject(project: Project): DerivedProject {
     }
   }
 
-  // Deliverables checklist built from confirmed + TBC high-priority items + custom checklist choices
+  // Meaningful tech-freelancer Deliverables Checklist (tangible handover items only —
+  // skips meta fields like Goal, Budget, Approver, and Support unless added manually).
   const toggleMap = new Map<string, boolean>();
   const customItems: Array<{ id: string; label: string }> = [];
   for (const c of project.choices) {
@@ -514,30 +515,142 @@ export function deriveProject(project: Project): DerivedProject {
   }
 
   const checklist: ChecklistItem[] = [];
-  for (const d of decisions) {
-    if (d.status === "ruled_out") continue;
-    if (d.priority === "high" || d.status === "confirmed") {
-      const id = `dec:${d.id}`;
-      checklist.push({
-        id,
-        label:
-          d.status === "confirmed"
-            ? `${d.title}: ${d.briefLine}`
-            : `${d.title}: To be confirmed`,
-        checked: toggleMap.get(id) ?? false,
-        status: d.status,
-        sourceNote: d.sourceBadge ?? "Not mentioned yet",
-      });
+  const pushCheck = (
+    id: string,
+    label: string,
+    status: ChecklistItem["status"],
+    sourceNote: string
+  ) => {
+    checklist.push({
+      id,
+      label,
+      checked: toggleMap.get(id) ?? false,
+      status,
+      sourceNote,
+    });
+  };
+
+  const decById = new Map(decisions.map((d) => [d.id, d]));
+
+  // 1. Primary deliverable
+  const deliv = decById.get("deliverable");
+  if (deliv && deliv.status !== "ruled_out") {
+    pushCheck(
+      "dec:deliverable",
+      deliv.status === "confirmed"
+        ? `Build and deploy: ${deliv.briefLine}`
+        : "Core deliverable — To be confirmed",
+      deliv.status,
+      deliv.sourceBadge ?? "Not mentioned yet"
+    );
+  }
+
+  // 2. Pages / screens
+  const pages = decById.get("pages");
+  if (pages && pages.status !== "ruled_out") {
+    pushCheck(
+      "dec:pages",
+      pages.status === "confirmed"
+        ? `Pages / screens: ${pages.briefLine}`
+        : "Confirm final page / screen list — To be confirmed",
+      pages.status,
+      pages.sourceBadge ?? "Not mentioned yet"
+    );
+  }
+
+  // 3. Each confirmed feature as its own concrete tickable item
+  const feat = decById.get("features");
+  if (feat && feat.status !== "ruled_out") {
+    const confirmedFeatureFindings = feat.activeFindings.filter(
+      (ef) => ef.outcome === "confirmed"
+    );
+    if (feat.editedText) {
+      pushCheck("dec:features", feat.editedText, "confirmed", "Edited by you");
+    } else if (confirmedFeatureFindings.length > 0) {
+      const seen = new Set<string>();
+      for (const ef of confirmedFeatureFindings) {
+        const key = ef.finding.displayLabel.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        pushCheck(
+          `feat:${ef.finding.id}`,
+          ef.finding.displayLabel,
+          "confirmed",
+          feat.sourceBadge ?? "Quoted from the request"
+        );
+      }
+    } else if (feat.status === "confirmed") {
+      pushCheck(
+        "dec:features",
+        feat.briefLine,
+        "confirmed",
+        feat.sourceBadge ?? "Added by you"
+      );
+    } else {
+      pushCheck(
+        "dec:features",
+        "Confirm required features — To be confirmed",
+        feat.status,
+        feat.sourceBadge ?? "Not mentioned yet"
+      );
     }
   }
+
+  // 4. Triggered follow-up deliverables (booking mode / shop payment & delivery)
+  for (const followId of ["booking_mode", "shop_payment_delivery"]) {
+    const fd = decById.get(followId);
+    if (fd && fd.status !== "ruled_out") {
+      pushCheck(
+        `dec:${followId}`,
+        fd.status === "confirmed"
+          ? `${fd.title}: ${fd.briefLine}`
+          : `${fd.title} — To be confirmed`,
+        fd.status,
+        fd.sourceBadge ?? "Not mentioned yet"
+      );
+    }
+  }
+
+  // 5. Client content / assets received (blocks launch if missing)
+  const content = decById.get("content_owner");
+  if (content && content.status !== "ruled_out") {
+    pushCheck(
+      "dec:content_owner",
+      content.status === "confirmed"
+        ? `Receive content & assets (${content.briefLine})`
+        : "Receive final text & images — To be confirmed",
+      content.status,
+      content.sourceBadge ?? "Not mentioned yet"
+    );
+  }
+
+  // 6. Hosting / domain handover (included when stated or confirmed)
+  const hosting = decById.get("hosting_accounts");
+  if (hosting && hosting.status === "confirmed") {
+    pushCheck(
+      "dec:hosting_accounts",
+      `Domain & hosting setup (${hosting.briefLine})`,
+      "confirmed",
+      hosting.sourceBadge ?? "Quoted from the request"
+    );
+  }
+
+  // 7. Definition of Done / QA acceptance check
+  const dod = decById.get("definition_of_done");
+  if (dod && dod.status !== "ruled_out") {
+    pushCheck(
+      "dec:definition_of_done",
+      dod.status === "confirmed"
+        ? `Acceptance check: ${dod.briefLine}`
+        : "Agree on acceptance criteria — To be confirmed",
+      dod.status,
+      dod.sourceBadge ?? "Not mentioned yet"
+    );
+  }
+
+  // 8. Custom deliverables added directly on the Brief
   for (const item of customItems) {
-    checklist.push({
-      id: item.id,
-      label: item.label,
-      checked: toggleMap.get(item.id) ?? false,
-      status: "custom",
-      sourceNote: "Added by you",
-    });
+    pushCheck(item.id, item.label, "custom", "Added by you");
   }
 
   // Visual trait selections (latest stance per sketchId:traitId)

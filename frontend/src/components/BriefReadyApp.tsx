@@ -55,7 +55,7 @@ const EMPTY_STORE: WorkspaceStore = {
   projects: [],
 };
 
-const emptySubscribe = () => () => {};
+const emptySubscribe = () => () => { };
 
 export function BriefReadyApp() {
   const hydrated = useSyncExternalStore(
@@ -869,18 +869,23 @@ export function BriefReadyApp() {
               onRenameProject={(title) =>
                 updateActiveProject((p) => ({ ...p, title }))
               }
+              onUpdateMeta={(patch) =>
+                updateActiveProject((p) => ({ ...p, ...patch }))
+              }
               onUpdateBriefSummary={(briefSummary) =>
                 updateActiveProject((p) => ({ ...p, briefSummary }))
               }
-              onAddBriefSection={(heading, body) =>
+              onAddBriefSection={(heading, body) => {
+                const id = makeId("sec");
                 updateActiveProject((p) => ({
                   ...p,
                   briefSections: [
                     ...(p.briefSections ?? []),
-                    { id: makeId("sec"), heading, body },
+                    { id, heading, body },
                   ],
-                }))
-              }
+                }));
+                return id;
+              }}
               onUpdateBriefSection={(id, patch) =>
                 updateActiveProject((p) => ({
                   ...p,
@@ -895,26 +900,6 @@ export function BriefReadyApp() {
                   briefSections: (p.briefSections ?? []).filter(
                     (sec) => sec.id !== id
                   ),
-                }))
-              }
-              onAddBriefNote={(text, targetDecisionId) =>
-                updateActiveProject((p) => ({
-                  ...p,
-                  briefNotes: [
-                    {
-                      id: makeId("note"),
-                      text,
-                      targetDecisionId,
-                      createdAt: new Date().toISOString(),
-                    },
-                    ...(p.briefNotes ?? []),
-                  ],
-                }))
-              }
-              onDeleteBriefNote={(id) =>
-                updateActiveProject((p) => ({
-                  ...p,
-                  briefNotes: (p.briefNotes ?? []).filter((n) => n.id !== id),
                 }))
               }
               onEditBriefLine={(decision, text) =>
