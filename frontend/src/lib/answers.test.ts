@@ -102,6 +102,17 @@ describe("answers people give are kept", () => {
   });
 });
 
+describe("a disagreement that appears after the questions were chosen", () => {
+  it("joins the questions, and names our own answer as ours", () => {
+    let p = makeProject("Hello", "Actually make it 8 pages");
+    p = withChoice(p, { type: "set_status", decision: "pages", status: "confirmed", value: "5 pages", actor: "freelancer" }, 4);
+    p = withChoice(p, { type: "ask_client", decision: "budget", include: true }, 5);
+    const d = deriveProject(p);
+    expect(d.topQuestions.map((q) => q.decision)).toEqual(["pages", "budget"]);
+    expect(d.topQuestions[0].question).toBe('We noted "5 pages", but you also said "8 pages". Which one is right?');
+  });
+});
+
 describe("picking one of two answers", () => {
   it("settles the point even when the client wrote maybe, and remembers the other", () => {
     let p = makeProject("5 pages should be fine, actually maybe make it 8 pages");

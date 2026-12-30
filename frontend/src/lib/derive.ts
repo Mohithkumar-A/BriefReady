@@ -408,6 +408,7 @@ export function deriveProject(project: Project): DerivedProject {
 
   const conflicts: ConflictRecord[] = [];
   const decisions: DecisionView[] = [];
+  const newConflicts = new Set<string>();
 
   for (const meta of decisionList) {
     const forDecision = evaluatedAll.filter(
@@ -485,6 +486,7 @@ export function deriveProject(project: Project): DerivedProject {
       if (answer.status !== "unclear") {
         briefLine =
           answer.text ||
+          (answer.status === "ruled_out" ? meta.title : "") ||
           joinPhrases(
             [...confirmedFindings, ...unclearFindings].map((e) => e.finding.displayLabel)
           ) ||
@@ -525,13 +527,22 @@ export function deriveProject(project: Project): DerivedProject {
     }
 
     quotes = distinctPhrases(quotes);
-    const queuedForClient =
-      project.choices
-        .filter(
-          (c): c is Extract<Choice, { type: "ask_client" }> =>
-            c.type === "ask_client" && c.decision === meta.id
-        )
-        .at(-1)?.include ?? false;
+    const askChoice = project.choices
+      .filter(
+        (c): c is Extract<Choice, { type: "ask_client" }> =>
+          c.type === "ask_client" && c.decision === meta.id
+      )
+      .at(-1);
+    const queuedForClient = askChoice?.include ?? false;
+    // Two answers that came up after the questions were chosen are asked too.
+    if (
+      conflict &&
+      !conflict.resolved &&
+      (!askChoice ||
+        [conflict.findingA, conflict.findingB].some((f) => f.createdAt > askChoice.createdAt))
+    ) {
+      newConflicts.add(meta.id);
+    }
 
     decisions.push({
       id: meta.id,
@@ -613,7 +624,9 @@ export function deriveProject(project: Project): DerivedProject {
     if (d.conflict && !d.conflict.resolved) {
       q = d.conflict.acrossTopics
         ? `You said "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". What date should we plan for?`
-        : `You mentioned both "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". Which one is right?`;
+        : isAnswerFinding(d.conflict.findingA)
+          ? `We noted "${d.conflict.findingA.quote}", but you also said "${d.conflict.findingB.quote}". Which one is right?`
+          : `You mentioned both "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". Which one is right?`;
       basis = "Conflict";
     } else if (d.status === "unclear" && d.originalQuote) {
       if (d.id === "deadline") {
@@ -635,10 +648,12 @@ export function deriveProject(project: Project): DerivedProject {
   };
   const openQuestions = openForQuestions.map(toQuestion);
   // Questions the freelancer chose come first; otherwise the most important five.
-  const chosen = openQuestions.filter((q) =>
-    decisions.some((d) => d.id === q.decision && d.queuedForClient)
-  );
-  const topQuestions = (chosen.length > 0 ? chosen : openQuestions).slice(0, 5);
+  const queued = new Set(decisions.filter((d) => d.queuedForClient).map((d) => d.id));
+  const topQuestions = (
+    queued.size > 0
+      ? openQuestions.filter((q) => queued.has(q.decision) || newConflicts.has(q.decision))
+      : openQuestions
+  ).slice(0, 5);
 
   // Out of scope: only what the client turned down or the freelancer ruled out.
   // Silence is never an exclusion.

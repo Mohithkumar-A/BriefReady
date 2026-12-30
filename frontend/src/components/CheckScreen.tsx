@@ -345,7 +345,9 @@ function reason(d: DecisionView): string {
   if (d.conflict && !d.conflict.resolved) {
     return d.conflict.acrossTopics
       ? "These two do not fit together."
-      : "The client gave two different answers.";
+      : d.conflict.findingA.origin === "ai"
+        ? "The client gave two different answers."
+        : "The new message does not match the earlier answer.";
   }
   if (d.status === "missing") return `The message does not mention this. ${d.why}`;
   const rule = d.activeFindings.find((e) => e.outcome === "unclear");

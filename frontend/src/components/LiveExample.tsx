@@ -37,7 +37,7 @@ export function LiveExample({ onOpen }: { onOpen: (sample: SampleRequest) => voi
           type="button"
           onClick={() => setRun((r) => r + 1)}
           className="btn btn-quiet"
-          aria-label="Play the example again"
+          aria-label="Replay the example"
         >
           <RotateCcw size={18} aria-hidden="true" />
           Replay

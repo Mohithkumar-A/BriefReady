@@ -282,7 +282,8 @@ select {
   }
 
   .mark-active {
-    background-color: color-mix(in srgb, var(--mark) 46%, transparent);
+    background-color: color-mix(in srgb, var(--mark) 30%, transparent);
+    outline: 2px solid var(--mark);
   }
 
   /* The marker strokes across the words, one phrase after another. */

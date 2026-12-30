@@ -464,7 +464,7 @@ export function BriefView({
                   name="client-name"
                   onBlur={() => actions.updateDetails({ clientName: clientName.trim() })}
                   placeholder="Client name"
-                  className="mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-body font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+                  className="mt-0.5 min-h-10 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-body font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
                 />
               </div>
@@ -484,7 +484,7 @@ export function BriefView({
                   name="prepared-by"
                   onBlur={() => actions.updateDetails({ preparedBy: preparedBy.trim() })}
                   placeholder="Your name or studio"
-                  className="mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-body font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+                  className="mt-0.5 min-h-10 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-body font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
                 />
               </div>
@@ -681,9 +681,9 @@ export function BriefView({
                   <label
                     htmlFor={`doc-chk-${item.id}`}
                     className={`min-w-0 flex-1 cursor-pointer text-body leading-snug ${
-                      item.checked ? "line-through opacity-55" : ""
+                      item.checked ? "line-through" : ""
                     }`}
-                    style={{ color: "var(--doc-text-soft)" }}
+                    style={{ color: item.checked ? "var(--doc-text-dim)" : "var(--doc-text)" }}
                   >
                     {item.label}
                   </label>
@@ -738,7 +738,7 @@ export function BriefView({
                   onBlur={(e) =>
                     actions.updateSection(sec.id, { heading: e.target.value.trim() })
                   }
-                  className="w-full rounded-[4px] bg-transparent px-1 py-0.5 text-note font-semibold outline-none focus:bg-[var(--doc-focus-bg)] placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+                  className="min-h-11 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-lead font-semibold outline-none focus:bg-[var(--doc-focus-bg)] placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
                 />
                 <button

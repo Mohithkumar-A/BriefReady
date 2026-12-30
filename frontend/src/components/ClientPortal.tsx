@@ -195,7 +195,7 @@ export function ClientPortal({
                         {text || "Skipped"}
                       </span>
                     </span>
-                    <button type="button" onClick={() => fix(i)} className="btn btn-quiet" aria-label={`Change: ${q.title}`}>
+                    <button type="button" onClick={() => fix(i)} className="btn btn-quiet" aria-label={`${text ? "Change" : "Answer"}: ${q.title}`}>
                       <Pencil size={17} aria-hidden="true" />
                       {text ? "Change" : "Answer"}
                     </button>

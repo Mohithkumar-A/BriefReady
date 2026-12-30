@@ -14,10 +14,10 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <div className="min-h-screen px-4 pt-5 pb-16 sm:px-6">
-      <p className="mx-auto flex max-w-[44rem] items-center gap-2.5 font-display text-lead font-bold">
+      <header className="mx-auto flex max-w-[44rem] items-center gap-2.5 font-display text-lead font-bold">
         <BrandMark />
         BriefReady
-      </p>
+      </header>
       <main className="mt-8">
         <Suspense fallback={<p className="mx-auto max-w-[44rem] text-soft">Opening your questions…</p>}>
           <ClientLinkPage />

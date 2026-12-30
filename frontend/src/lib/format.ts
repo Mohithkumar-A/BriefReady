@@ -18,7 +18,7 @@ const quoted = (items: string[]) => items.map((q) => `"${q}"`).join(" and ");
 /** What an open line says in the brief, always with the client's own words. */
 export function openLineNote(d: DecisionView): string {
   if (d.conflict && !d.conflict.resolved) {
-    return `the client said both ${quoted([d.conflict.findingA.quote, d.conflict.findingB.quote])}`;
+    return `there are two answers: ${quoted([d.conflict.findingA.quote, d.conflict.findingB.quote])}`;
   }
   if (d.quotes.length > 0) return `the client only said ${quoted(d.quotes)}`;
   return "not mentioned yet";
@@ -51,7 +51,11 @@ function decisionLine(d: DecisionView): string {
     return `- **${d.title}:** To be confirmed (${openLineNote(d)})`;
   }
   const proof =
-    d.quotes.length > 0 ? ` (${d.sourceBadge}: ${quoted(d.quotes)})` : ` (${d.sourceBadge})`;
+    d.quotes.length === 0
+      ? ` (${d.sourceBadge})`
+      : d.sourceBadge === "Quoted from the request"
+        ? ` (${d.sourceBadge}: ${quoted(d.quotes)})`
+        : ` (${d.sourceBadge}. The client wrote ${quoted(d.quotes)})`;
   const maybe =
     d.alsoUnclear.length > 0
       ? `\n  - Mentioned but not settled: ${quoted(d.alsoUnclear)}`

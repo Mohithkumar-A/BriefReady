@@ -149,8 +149,10 @@ function PointRow({
   const current = d.status === "confirmed" ? d.briefLine : "";
   const value = text ?? current;
   const summary =
-    kind === "confirmed" || kind === "ruled_out"
-      ? d.briefLine
+    kind === "ruled_out" && d.briefLine === d.title
+      ? ""
+      : kind === "confirmed" || kind === "ruled_out"
+        ? d.briefLine
       : d.quotes.length > 0
         ? d.quotes.map((q) => `“${q}”`).join(kind === "conflict" ? " or " : ", ")
         : "";
