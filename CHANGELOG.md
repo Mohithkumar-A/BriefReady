@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.0 (2026-12-30)
+
+A new way through the app, in the original near-black and gold.
+
+- **Paste:** the message box and a live example sit side by side.
+- **Check:** the client's words stay beside the brief, and one blank opens at a time. A line joins the words to the blank they belong to. Answers take one tap where the message or the topic offers them, and every answer can be undone.
+- **All points:** every topic, every status and marking by hand open over the page. Closing returns to the same place.
+- **Ask:** the staged flow (quick questions, then the reply, then a call sheet) is part of the app. Questions chosen while checking always get a place in it.
+- **Brief:** long answers are no longer cut off on screen or in print, and every quote is shown.
+- **Client's page:** if answers cannot be saved, the client is told and can copy them.
+- Pasted text can no longer carry hidden code into the brief.
+- Browser protections (security headers) are switched on.
+- Every screen was checked on phone, tablet and desktop sizes, at 320 pixels wide and with enlarged text.
+
 ## 0.1.1 (2026-12-30)
 
 Fixes, before the redesign.

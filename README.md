@@ -8,20 +8,29 @@ Paste a client's message. See what it settles, what it leaves open, and what to 
 
 The AI only finds phrases and sorts them into a fixed list of project decisions. It has **no `confirmed` field** and **no `missing` field**. Ordinary, tested TypeScript code verifies every quote through an ordered 6-rule pipeline and builds the entire review, brief, checklist, exclusions, conflicts, and client questions from one pure function (`deriveProject`).
 
+## The four steps
+
+1. **Paste** the client's message.
+2. **Check** what was found. The client's words stay beside the brief, and one blank opens at a time.
+3. **Ask** the client what is still open: quick questions first, then their reply, then a call sheet for the rest.
+4. **Brief:** edit, copy, print or export it.
+
 ## Structure
 
-- `frontend/` — Next.js 16 (App Router, TypeScript, Tailwind CSS v4), Vitest unit tests, local-first freelancer workspace + client link preview route (`/c/[token]`).
+- `frontend/`: the app (Next.js 16, TypeScript, Tailwind CSS 4) with its unit tests. See `frontend/README.md`.
+- `CHANGELOG.md`: what changed in each version.
 
 ## Run locally
 
 ```bash
 cd frontend
-npm install
-npm test -- --run   # or: npx vitest run
+npm ci
+npm test
 npm run dev
 ```
 
 ## Notes
 
-- Zero login required — lands straight inside the paste-a-request workbench.
-- Pure local-first prototype in this step: rule checks run deterministically in the browser so judges can test the entire workflow with zero API keys. The same `FindingInputSchema` and 6-rule pipeline connect cleanly to a paid-tier Gemini API route and 2-table Neon Postgres client-link store.
+- No sign-up. The app opens on the message box.
+- Everything runs and is saved in the browser. No API key is needed, and no message leaves the computer.
+- There is no server yet, so a client link opens only in the browser that made it. Reading by AI and links that work anywhere are the next stage.
