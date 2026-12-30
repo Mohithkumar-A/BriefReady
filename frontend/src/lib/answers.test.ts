@@ -101,3 +101,27 @@ describe("answers people give are kept", () => {
     expect(at(1) > at(0)).toBe(true);
   });
 });
+
+describe("picking one of two answers", () => {
+  it("settles the point even when the client wrote maybe, and remembers the other", () => {
+    let p = makeProject("5 pages should be fine, actually maybe make it 8 pages");
+    const c = deriveProject(p).openConflicts[0];
+    p = withChoice(p, {
+      type: "resolve_conflict", decision: "pages", resolution: "keep_b", note: "Asked on the phone",
+      keepFindingId: c.findingB.id, supersededFindingId: c.findingA.id,
+      findingIds: [c.findingA.id, c.findingB.id],
+    });
+    const d = decision(deriveProject(p), "pages");
+    expect(d).toMatchObject({ status: "confirmed", briefLine: "8 pages" });
+    expect(d.conflict).toMatchObject({ resolved: true, resolution: "keep_b", resolutionNote: "Asked on the phone" });
+  });
+
+  it("a launch that cannot happen before the photos needs a date, not a pick", () => {
+    let p = makeProject("Can we launch next week? We are waiting on photos next month");
+    const [c] = deriveProject(p).openConflicts;
+    expect(c.acrossTopics).toBe(true);
+    p = withChoice(p, { type: "set_status", decision: "deadline", status: "confirmed", value: "31 January", actor: "freelancer" });
+    expect(deriveProject(p).openConflicts).toHaveLength(0);
+    expect(decision(deriveProject(p), "deadline").briefLine).toBe("31 January");
+  });
+});

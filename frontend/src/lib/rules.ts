@@ -532,7 +532,8 @@ export function ingestFindingInputs(
   inputs: Array<FindingInput & { start?: number }>,
   message: Message,
   origin: "ai" | "manual" | "client",
-  idFactory: () => string
+  idFactory: () => string,
+  createdAt: string = new Date().toISOString()
 ): { stored: StoredFinding[]; discardedCount: number } {
   const lines = splitLines(message.rawText);
   const stored: StoredFinding[] = [];
@@ -572,7 +573,7 @@ export function ingestFindingInputs(
       displayLabel,
       labelSanitized: sanitized,
       origin,
-      createdAt: new Date().toISOString(),
+      createdAt,
     });
   }
 

@@ -29,8 +29,10 @@ interface DecisionMeta {
   title: string;
   priority: "high" | "medium" | "low";
   question: string;
+  ask: string;
   why: string;
   quickAnswers: string[];
+  clientAnswers: string[];
   isCustom: boolean;
   isFollowUp: boolean;
   triggeredBy?: string;
@@ -72,6 +74,21 @@ function latestPersonAnswer(
 ): PersonAnswer | null {
   let latest: PersonAnswer | null = null;
   for (const c of project.choices) {
+    if (c.type === "resolve_conflict" && c.decision === decisionId) {
+      // Picking one side settles the point, even if the client wrote "maybe".
+      const kept = project.findings.find((f) => f.id === c.keepFindingId);
+      if (kept?.decision === decisionId && !supersededIds.has(kept.id)) {
+        latest = {
+          choiceId: c.id,
+          status: "confirmed",
+          text: kept.displayLabel,
+          source: "Quoted from the request",
+          note: c.note,
+          createdAt: c.createdAt,
+        };
+      }
+      continue;
+    }
     if (
       (c.type !== "set_status" &&
         c.type !== "client_confirm_answer" &&
@@ -169,6 +186,42 @@ function detectConflicts(
   answer: PersonAnswer | null,
   project: Project
 ): ConflictRecord | null {
+  return (
+    findDisagreement(decision, active, answer, project) ?? pastConflict(decision, project)
+  );
+}
+
+/** What was decided the last time this point had two answers. */
+function pastConflict(decision: DecisionMeta, project: Project): ConflictRecord | null {
+  const last = project.choices
+    .filter(
+      (c): c is ResolveChoice => c.type === "resolve_conflict" && c.decision === decision.id
+    )
+    .at(-1);
+  const ids = last?.findingIds ?? [last?.keepFindingId, last?.supersededFindingId];
+  const [a, b] = ids.map((id) => project.findings.find((f) => f.id === id));
+  if (!last || !a || !b) return null;
+  return {
+    id: `conflict:${decision.id}:${a.id}:${b.id}`,
+    decision: decision.id,
+    decisionTitle: decision.title,
+    kind: "semantic",
+    acrossTopics: a.decision !== b.decision,
+    findingA: a,
+    findingB: b,
+    summary: `There were two different answers: "${a.quote}" and "${b.quote}".`,
+    resolved: true,
+    resolution: last.resolution,
+    resolutionNote: last.note,
+  };
+}
+
+function findDisagreement(
+  decision: DecisionMeta,
+  active: EvaluatedFinding[],
+  answer: PersonAnswer | null,
+  project: Project
+): ConflictRecord | null {
   const statements = active
     .filter((e) => e.outcome !== "discarded" && e.outcome !== "ruled_out")
     .map((e) => e.finding)
@@ -195,6 +248,7 @@ function detectConflicts(
         decision: decision.id,
         decisionTitle: decision.title,
         kind: numeric ? "numeric" : "semantic",
+        acrossTopics: false,
         findingA: a,
         findingB: b,
         summary: `There are two different answers: "${a.quote}" and "${b.quote}".`,
@@ -283,8 +337,10 @@ export function deriveProject(project: Project): DerivedProject {
       title: def.title,
       priority: getEffectivePriority(def, project.isDesignWork),
       question: def.question,
+      ask: def.ask,
       why: def.why,
-      quickAnswers: def.quickAnswers ?? [],
+      quickAnswers: (def.quickAnswers ?? []).map((a) => (typeof a === "string" ? a : a[1])),
+      clientAnswers: (def.quickAnswers ?? []).map((a) => (typeof a === "string" ? a : a[0])),
       isCustom: false,
       isFollowUp: Boolean(def.isFollowUp),
       triggeredBy: def.triggeredBy,
@@ -296,8 +352,10 @@ export function deriveProject(project: Project): DerivedProject {
       title: custom.title,
       priority: custom.priority,
       question: custom.question,
+      ask: custom.title,
       why: "You added this one.",
       quickAnswers: [],
+      clientAnswers: [],
       isCustom: true,
       isFollowUp: false,
     });
@@ -335,6 +393,7 @@ export function deriveProject(project: Project): DerivedProject {
           decision: "deadline",
           decisionTitle: "Deadline and content",
           kind: "semantic" as const,
+          acrossTopics: true,
           findingA: d.finding,
           findingB: c.finding,
           summary: `"${d.finding.quote}" does not fit with "${c.finding.quote}".`,
@@ -477,8 +536,10 @@ export function deriveProject(project: Project): DerivedProject {
     decisions.push({
       id: meta.id,
       title: meta.title,
+      ask: meta.ask,
       why: meta.why,
       quickAnswers: meta.quickAnswers,
+      clientAnswers: meta.clientAnswers,
       priority: meta.priority,
       isCustom: meta.isCustom,
       isFollowUp: meta.isFollowUp,
@@ -550,13 +611,15 @@ export function deriveProject(project: Project): DerivedProject {
     let q = d.preparedQuestion;
     let basis = "Missing";
     if (d.conflict && !d.conflict.resolved) {
-      q = `You mentioned both "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". Which one is right?`;
+      q = d.conflict.acrossTopics
+        ? `You said "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". What date should we plan for?`
+        : `You mentioned both "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". Which one is right?`;
       basis = "Conflict";
     } else if (d.status === "unclear" && d.originalQuote) {
       if (d.id === "deadline") {
         q = `You said "${d.originalQuote}". What date do you need this ready by?`;
       } else if (d.id === "look_and_feel") {
-        q = `You said "${d.originalQuote}". Can you share a website or design that looks right to you?`;
+        q = `You said ${d.quotes.slice(0, 3).map((x) => `"${x}"`).join(" and ")}. Can you share a website or design that looks right to you?`;
       } else {
         q = `You mentioned "${d.originalQuote}". ${d.preparedQuestion}`;
       }
@@ -628,7 +691,7 @@ export function deriveProject(project: Project): DerivedProject {
   ) => {
     checklist.push({
       id,
-      label,
+      label: label.charAt(0).toUpperCase() + label.slice(1),
       checked: toggleMap.get(id) ?? false,
       status,
       sourceNote,
@@ -644,7 +707,7 @@ export function deriveProject(project: Project): DerivedProject {
       "dec:deliverable",
       deliv.status === "confirmed"
         ? `Build and deliver: ${deliv.briefLine}`
-        : "What is being made — To be confirmed",
+        : "What is being made (to be confirmed)",
       deliv.status,
       deliv.sourceBadge ?? "Not mentioned yet"
     );
@@ -656,8 +719,8 @@ export function deriveProject(project: Project): DerivedProject {
     pushCheck(
       "dec:pages",
       pages.status === "confirmed"
-        ? `Pages / screens: ${pages.briefLine}`
-        : "Confirm final page / screen list — To be confirmed",
+        ? `Pages: ${pages.briefLine}`
+        : "Final list of pages (to be confirmed)",
       pages.status,
       pages.sourceBadge ?? "Not mentioned yet"
     );
@@ -704,7 +767,7 @@ export function deriveProject(project: Project): DerivedProject {
     } else {
       pushCheck(
         "dec:features",
-        "Confirm required features — To be confirmed",
+        "Features (to be confirmed)",
         feat.status,
         feat.sourceBadge ?? "Not mentioned yet"
       );
@@ -719,7 +782,7 @@ export function deriveProject(project: Project): DerivedProject {
         `dec:${followId}`,
         fd.status === "confirmed"
           ? `${fd.title}: ${fd.briefLine}`
-          : `${fd.title} — To be confirmed`,
+          : `${fd.title} (to be confirmed)`,
         fd.status,
         fd.sourceBadge ?? "Not mentioned yet"
       );
@@ -732,8 +795,8 @@ export function deriveProject(project: Project): DerivedProject {
     pushCheck(
       "dec:content_owner",
       content.status === "confirmed"
-        ? `Receive content & assets (${content.briefLine})`
-        : "Receive final text & images — To be confirmed",
+        ? `Text and photos received: ${content.briefLine}`
+        : "Text and photos received (to be confirmed)",
       content.status,
       content.sourceBadge ?? "Not mentioned yet"
     );
@@ -744,7 +807,7 @@ export function deriveProject(project: Project): DerivedProject {
   if (hosting && hosting.status === "confirmed") {
     pushCheck(
       "dec:hosting_accounts",
-      `Domain & hosting setup (${hosting.briefLine})`,
+      `Web address and hosting: ${hosting.briefLine}`,
       "confirmed",
       hosting.sourceBadge ?? "Quoted from the request"
     );
@@ -756,8 +819,8 @@ export function deriveProject(project: Project): DerivedProject {
     pushCheck(
       "dec:definition_of_done",
       dod.status === "confirmed"
-        ? `Acceptance check: ${dod.briefLine}`
-        : "Agree on acceptance criteria — To be confirmed",
+        ? `Finished when: ${dod.briefLine.replace(/^(?:done|finished|complete)\s+when\s+/i, "")}`
+        : "What counts as finished (to be confirmed)",
       dod.status,
       dod.sourceBadge ?? "Not mentioned yet"
     );

@@ -1,0 +1,296 @@
+"use client";
+
+import { useMemo } from "react";
+import { deriveProject } from "@/lib/derive";
+import { readMessage } from "@/lib/project";
+import { ingestFindingInputs } from "@/lib/rules";
+import {
+  AIReading,
+  BriefSection,
+  Choice,
+  ConflictRecord,
+  Priority,
+  Project,
+} from "@/lib/schema";
+import { generateSecureToken, makeId } from "@/lib/storage";
+import { workspace } from "@/lib/workspace";
+
+type NewChoice = Choice extends infer C
+  ? C extends Choice
+    ? Omit<C, "id" | "createdAt">
+    : never
+  : never;
+
+export type Stance = "like" | "dislike" | "neutral";
+export type TraitMap = Record<string, Record<string, Stance>>;
+export type ClientAnswer = { decision: string; text: string };
+
+const LINK_DAYS = 14;
+
+function change(projectId: string, fn: (p: Project) => Project): void {
+  workspace.update((store) => ({
+    ...store,
+    projects: store.projects.map((p) =>
+      p.id === projectId ? { ...fn(p), updatedAt: new Date().toISOString() } : p
+    ),
+  }));
+}
+
+function choose(projectId: string, ...choices: NewChoice[]): void {
+  const createdAt = new Date().toISOString();
+  change(projectId, (p) => ({
+    ...p,
+    choices: [
+      ...p.choices,
+      ...choices.map((c) => ({ ...c, id: makeId("ch"), createdAt }) as Choice),
+    ],
+  }));
+}
+
+/** Saves a client's confirmed answers. Used by the client page and its preview. */
+export function saveClientAnswers(
+  projectId: string,
+  linkId: string,
+  answers: ClientAnswer[],
+  traits: TraitMap
+): void {
+  choose(
+    projectId,
+    ...answers.map((a): NewChoice => ({
+      type: "client_confirm_answer",
+      decision: a.decision,
+      answerText: a.text,
+    })),
+    ...Object.entries(traits).flatMap(([sketchId, marks]) =>
+      Object.entries(marks).map(([traitId, stance]): NewChoice => ({
+        type: "visual_trait_mark",
+        sketchId,
+        traitId,
+        stance,
+        actor: "client",
+      }))
+    )
+  );
+  change(projectId, (p) => ({
+    ...p,
+    clientLinks: p.clientLinks.map((l) =>
+      l.id === linkId ? { ...l, submittedAt: new Date().toISOString() } : l
+    ),
+  }));
+}
+
+/** Everything a person can do to one project. Every choice is added, none is overwritten. */
+export function useProjectActions(projectId: string) {
+  return useMemo(
+    () => ({
+      setStatus(
+        decision: string,
+        status: "confirmed" | "unclear" | "ruled_out",
+        value?: string
+      ) {
+        choose(projectId, { type: "set_status", decision, status, value, actor: "freelancer" });
+      },
+
+      editLine(decision: string, text: string) {
+        choose(projectId, { type: "edit_brief_line", decision, text });
+      },
+
+      askClient(decision: string, include: boolean) {
+        choose(projectId, { type: "ask_client", decision, include });
+      },
+
+      /** Makes these the questions to ask, and takes the others off the list. */
+      chooseQuestions(ids: string[], openIds: string[]) {
+        choose(
+          projectId,
+          ...openIds.map((decision): NewChoice => ({
+            type: "ask_client",
+            decision,
+            include: ids.includes(decision),
+          }))
+        );
+      },
+
+      resolveConflict(
+        conflict: ConflictRecord,
+        resolution: "keep_a" | "keep_b" | "keep_tbc",
+        note?: string
+      ) {
+        const { findingA: a, findingB: b } = conflict;
+        choose(projectId, {
+          type: "resolve_conflict",
+          decision: conflict.decision,
+          resolution,
+          keepFindingId: resolution === "keep_a" ? a.id : resolution === "keep_b" ? b.id : undefined,
+          supersededFindingId:
+            resolution === "keep_a" ? b.id : resolution === "keep_b" ? a.id : undefined,
+          findingIds: [a.id, b.id],
+          note: note?.trim() || undefined,
+        });
+      },
+
+      removePhrase(findingId: string) {
+        choose(projectId, { type: "remove_finding", findingId });
+      },
+
+      /** Returns false when the words are not whole words on one line. */
+      markPhrase(input: {
+        messageId: string;
+        line: number;
+        quote: string;
+        start?: number;
+        decision: string;
+        reading: AIReading;
+      }): boolean {
+        const project = workspace.getSnapshot().store.projects.find((p) => p.id === projectId);
+        const message = project?.messages.find((m) => m.id === input.messageId);
+        if (!message) return false;
+        const { stored } = ingestFindingInputs(
+          [{ ...input, label: input.quote }],
+          message,
+          "manual",
+          () => makeId("f")
+        );
+        if (stored.length === 0) return false;
+        change(projectId, (p) => ({ ...p, findings: [...p.findings, ...stored] }));
+        return true;
+      },
+
+      addPoint(title: string, priority: Priority, question: string) {
+        change(projectId, (p) => ({
+          ...p,
+          customDecisions: [
+            ...p.customDecisions,
+            {
+              id: `custom:${makeId("dec")}`,
+              title,
+              priority,
+              question,
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        }));
+      },
+
+      /** Adds a reply or call notes and says what changed. */
+      addReply(text: string, kind: "follow_up" | "call_notes") {
+        const find = () =>
+          workspace.getSnapshot().store.projects.find((p) => p.id === projectId);
+        const project = find();
+        if (!project) return { settled: 0, conflicts: 0, found: 0 };
+        const before = deriveProject(project).counts;
+        const nth = project.messages.filter((m) => m.kind === kind).length + 1;
+        const name = kind === "call_notes" ? "Call notes" : "Client's reply";
+        const { message, findings } = readMessage(text, kind, nth > 1 ? `${name} ${nth}` : name);
+        change(projectId, (p) => ({
+          ...p,
+          messages: [...p.messages, message],
+          findings: [...p.findings, ...findings],
+        }));
+        const after = deriveProject(find()!).counts;
+        return {
+          found: findings.length,
+          settled: Math.max(0, after.confirmed - before.confirmed),
+          conflicts: after.conflicts,
+        };
+      },
+
+      async createLink(questionDecisions: string[], includeSketches: boolean): Promise<string> {
+        const { rawToken, tokenHash, tokenPreview } = await generateSecureToken();
+        const now = Date.now();
+        change(projectId, (p) => ({
+          ...p,
+          clientLinks: [
+            {
+              id: makeId("lnk"),
+              tokenPreview,
+              tokenHash,
+              questionDecisions: questionDecisions.slice(0, 5),
+              includeSketches,
+              createdAt: new Date(now).toISOString(),
+              expiresAt: new Date(now + LINK_DAYS * 86_400_000).toISOString(),
+              revokedAt: null,
+              submittedAt: null,
+            },
+            ...p.clientLinks,
+          ],
+        }));
+        return rawToken;
+      },
+
+      deleteLink(linkId: string) {
+        change(projectId, (p) => ({
+          ...p,
+          clientLinks: p.clientLinks.map((l) =>
+            l.id === linkId ? { ...l, revokedAt: new Date().toISOString() } : l
+          ),
+        }));
+      },
+
+      submitClientAnswers(linkId: string, answers: ClientAnswer[], traits: TraitMap) {
+        saveClientAnswers(projectId, linkId, answers, traits);
+      },
+
+      markTrait(sketchId: string, traitId: string, stance: Stance) {
+        choose(projectId, {
+          type: "visual_trait_mark",
+          sketchId,
+          traitId,
+          stance,
+          actor: "freelancer",
+        });
+      },
+
+      updateDetails(
+        patch: Partial<Pick<Project, "title" | "clientName" | "preparedBy" | "briefSummary">>
+      ) {
+        change(projectId, (p) => ({ ...p, ...patch }));
+      },
+
+      addSection(): string {
+        const id = makeId("sec");
+        change(projectId, (p) => ({
+          ...p,
+          briefSections: [...(p.briefSections ?? []), { id, heading: "", body: "" }],
+        }));
+        return id;
+      },
+
+      updateSection(id: string, patch: Partial<Pick<BriefSection, "heading" | "body">>) {
+        change(projectId, (p) => ({
+          ...p,
+          briefSections: p.briefSections?.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+        }));
+      },
+
+      /** Returns a function that puts the section back where it was. */
+      deleteSection(id: string): () => void {
+        const sections =
+          workspace.getSnapshot().store.projects.find((p) => p.id === projectId)
+            ?.briefSections ?? [];
+        const index = sections.findIndex((s) => s.id === id);
+        change(projectId, (p) => ({
+          ...p,
+          briefSections: p.briefSections?.filter((s) => s.id !== id),
+        }));
+        return () =>
+          change(projectId, (p) => {
+            const list = [...(p.briefSections ?? [])];
+            if (index >= 0) list.splice(index, 0, sections[index]);
+            return { ...p, briefSections: list };
+          });
+      },
+
+      tick(itemId: string, checked: boolean) {
+        choose(projectId, { type: "toggle_checklist", itemId, checked });
+      },
+
+      addTask(label: string) {
+        choose(projectId, { type: "add_checklist_item", itemId: makeId("chk"), label });
+      },
+    }),
+    [projectId]
+  );
+}
+
+export type ProjectActions = ReturnType<typeof useProjectActions>;

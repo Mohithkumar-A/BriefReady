@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Bricolage_Grotesque, Geist } from "next/font/google";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -8,16 +8,20 @@ const geistSans = Geist({
   display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const bricolage = Bricolage_Grotesque({
+  variable: "--font-bricolage",
   subsets: ["latin"],
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "BriefReady — Turn vague client requests into verified briefs",
+  title: "BriefReady: turn a client's message into a clear brief",
   description:
-    "Paste a client message to see what it settles, what is unclear or missing, and what to ask next — with exact quotes beside every confirmed item.",
+    "Paste a client's message. See what is confirmed, what is unclear or missing, and what to ask before you quote.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#181f23",
 };
 
 export default function RootLayout({
@@ -26,13 +30,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-    >
-      <body className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-        {children}
-      </body>
+    <html lang="en" className={`${geistSans.variable} ${bricolage.variable}`}>
+      <body className="min-h-screen">{children}</body>
     </html>
   );
 }

@@ -12,8 +12,8 @@ export const SAMPLE_REQUESTS: SampleRequest[] = [
   {
     id: "sample_modern_web",
     title: "Build a modern website quickly",
-    tag: "Vague one-liner",
-    description: "The prompt's own example — shows why sparse inputs stay honestly sparse.",
+    tag: "One line",
+    description: "Almost nothing is settled, so there is a lot to ask.",
     isDesignWork: true,
     text: "Build a modern website quickly",
     suggestedFollowUp:
@@ -21,9 +21,9 @@ export const SAMPLE_REQUESTS: SampleRequest[] = [
   },
   {
     id: "sample_clinic_traps",
-    title: "Dental clinic site (with traps)",
-    tag: "Negation & conflicts",
-    description: "Contains a ruled-out feature, tentative ask, comparison, and two page/date conflicts.",
+    title: "Dental clinic website",
+    tag: "Changed their mind",
+    description: "Two answers for the pages, a launch date that cannot work, and one thing they do not want.",
     isDesignWork: true,
     text: [
       "Hi, we need a clean clinic website for local families looking for appointments.",
@@ -37,9 +37,9 @@ export const SAMPLE_REQUESTS: SampleRequest[] = [
   },
   {
     id: "sample_shop_thread",
-    title: "Ceramic store & brand refresh",
-    tag: "Multi-line email",
-    description: "Triggers the shop follow-up decision (payment & delivery) plus hosting and budget.",
+    title: "Handmade mug shop",
+    tag: "Long email",
+    description: "Most points are settled. Only a few are left to ask.",
     isDesignWork: true,
     text: [
       "We want an online store for handmade mugs and tableware with direct orders.",

@@ -249,6 +249,8 @@ export interface ConflictRecord {
   decision: string;
   decisionTitle: string;
   kind: "numeric" | "semantic";
+  /** Both can be true, but not together: a launch before the photos arrive. */
+  acrossTopics: boolean;
   findingA: StoredFinding;
   findingB: StoredFinding;
   summary: string;
@@ -260,8 +262,12 @@ export interface ConflictRecord {
 export interface DecisionView {
   id: string;
   title: string;
+  /** The question as put to the freelancer while checking. */
+  ask: string;
   why: string;
   quickAnswers: string[];
+  /** The same one-tap answers, worded for the client. */
+  clientAnswers: string[];
   priority: Priority;
   isCustom: boolean;
   isFollowUp: boolean;

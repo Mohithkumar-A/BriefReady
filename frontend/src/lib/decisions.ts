@@ -7,10 +7,15 @@ export interface DecisionDefinition {
   designPriority?: Priority;
   question: string;
   briefFallback: string;
+  /** The same decision, asked to the freelancer while checking. */
+  ask: string;
   /** Plain reason shown beside the question, so newcomers know why it matters. */
   why: string;
-  /** One-tap answers; people can edit them before saving. */
-  quickAnswers?: string[];
+  /**
+   * One-tap answers; people can edit them before saving. A pair holds the
+   * client's wording and the freelancer's, where "I" would be ambiguous.
+   */
+  quickAnswers?: Array<string | [client: string, freelancer: string]>;
   isFollowUp?: boolean;
   triggeredBy?: string;
 }
@@ -22,8 +27,9 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "What exactly should we make: a website, an app, a logo, or something else?",
     briefFallback: "To be confirmed",
+    ask: "What are you making?",
     why: "Everything else in the quote depends on this.",
-    quickAnswers: ["A new website", "A redesign of my current site", "A mobile app", "A logo"],
+    quickAnswers: ["A new website", ["A redesign of my current site", "A redesign of the current site"], "A mobile app", "A logo"],
   },
   {
     id: "pages",
@@ -31,6 +37,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "Which pages or parts do you need?",
     briefFallback: "To be confirmed",
+    ask: "Which pages or parts does it need?",
     why: "More pages means more work, so this changes the price.",
     quickAnswers: ["A single page", "Home, About, Services and Contact"],
   },
@@ -40,6 +47,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "What should people be able to do with it, such as contact you, book, or pay?",
     briefFallback: "To be confirmed",
+    ask: "What should it be able to do?",
     why: "Each feature adds time and cost.",
     quickAnswers: ["A contact form", "Online booking", "Online payments", "Nothing special, just information"],
   },
@@ -49,6 +57,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "What date do you need this ready by?",
     briefFallback: "To be confirmed",
+    ask: "When does it have to be ready?",
     why: "You need a real date before you can promise one.",
   },
   {
@@ -57,8 +66,13 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "Who will provide the text and images, and by when?",
     briefFallback: "To be confirmed",
+    ask: "Who supplies the text and photos?",
     why: "Late text and photos are a common cause of delay.",
-    quickAnswers: ["I will send all text and photos", "Please write the text for me", "I have photos but need help with the text"],
+    quickAnswers: [
+      ["I will send all text and photos", "The client sends all text and photos"],
+      ["Please write the text for me", "I write the text"],
+      ["I have photos but need help with the text", "The client sends photos, I write the text"],
+    ],
   },
   {
     id: "definition_of_done",
@@ -66,8 +80,12 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "What must be working for you to call this project finished?",
     briefFallback: "To be confirmed",
+    ask: "What counts as finished?",
     why: "This stops a finished job from growing.",
-    quickAnswers: ["When it is live and works on phones", "When I have approved every page"],
+    quickAnswers: [
+      "When it is live and works on phones",
+      ["When I have approved every page", "When the client has approved every page"],
+    ],
   },
   {
     id: "goal_audience",
@@ -75,6 +93,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "medium",
     question: "Who is the main audience, and what action matters most when they visit?",
     briefFallback: "To be confirmed",
+    ask: "Who is it for, and what should they do?",
     why: "It decides what the work should lead people to do.",
   },
   {
@@ -84,6 +103,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     designPriority: "high",
     question: "How should it look and feel? A website or design you like is a great example.",
     briefFallback: "To be confirmed",
+    ask: "How should it look and feel?",
     why: "Words like modern mean different things to different people.",
   },
   {
@@ -92,6 +112,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "medium",
     question: "What budget range are you working within?",
     briefFallback: "To be confirmed",
+    ask: "What is the budget?",
     why: "It tells you what is realistic to offer.",
   },
   {
@@ -100,8 +121,13 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "medium",
     question: "Do you already have a domain and hosting, or should we set those up?",
     briefFallback: "To be confirmed",
+    ask: "Is there a web address and hosting already?",
     why: "Setting these up takes time and may cost extra.",
-    quickAnswers: ["I already have both", "I have a web address but no hosting", "Please set these up for me"],
+    quickAnswers: [
+      ["I already have both", "The client already has both"],
+      ["I have a web address but no hosting", "The client has a web address but no hosting"],
+      ["Please set these up for me", "I set both up"],
+    ],
   },
   {
     id: "approver",
@@ -109,8 +135,12 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "medium",
     question: "Who has the final say and approves the work?",
     briefFallback: "To be confirmed",
+    ask: "Who has the final say?",
     why: "One clear yes saves rounds of changes.",
-    quickAnswers: ["I will approve it", "My business partner and I together"],
+    quickAnswers: [
+      ["I will approve it", "The client approves it"],
+      ["My business partner and I together", "The client and their partner together"],
+    ],
   },
   {
     id: "post_launch_support",
@@ -118,8 +148,12 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "low",
     question: "After it is finished, do you need ongoing changes, upkeep, or a short training session?",
     briefFallback: "To be confirmed",
+    ask: "Is support needed afterwards?",
     why: "Support is extra work, so agree on it early.",
-    quickAnswers: ["Yes, please include upkeep", "Just hand it over with a short training"],
+    quickAnswers: [
+      ["Yes, please include upkeep", "Upkeep is included"],
+      ["Just hand it over with a short training", "Handover with a short training"],
+    ],
   },
   {
     id: "booking_mode",
@@ -129,6 +163,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     triggeredBy: "booking",
     question: "Should booking be a simple request form, or a live calendar with time slots?",
     briefFallback: "To be confirmed",
+    ask: "How should booking work?",
     why: "A live calendar is much more work than a form.",
     quickAnswers: ["A simple request form", "A live calendar with time slots"],
   },
@@ -140,6 +175,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     triggeredBy: "shop",
     question: "How will customers pay, and how will orders be delivered?",
     briefFallback: "To be confirmed",
+    ask: "How will customers pay and get their orders?",
     why: "Payments and delivery rules shape the whole shop.",
     quickAnswers: ["UPI and cards", "Cash on delivery"],
   },

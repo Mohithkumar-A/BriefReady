@@ -1,261 +1,282 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
-import React, { useState } from "react";
+import { ArrowLeft, ArrowRight, Check, Pencil } from "lucide-react";
+import { useRef, useState } from "react";
+import { DerivedProject } from "@/lib/schema";
 import { LAYOUT_SKETCHES } from "@/lib/sketches";
+import { ClientAnswer, Stance, TraitMap } from "./useProjectActions";
 import { VisualSketchCard } from "./VisualSketchCard";
+import { QuickAnswers, StepHeading } from "./ui";
 
-type ClientStep = "questions" | "sketches" | "readback";
+export interface ClientQuestion {
+  decision: string;
+  title: string;
+  question: string;
+  quickAnswers: string[];
+}
+
+/** Only the questions go to the client, never the message, notes or status. */
+export function clientQuestions(derived: DerivedProject, ids: string[]): ClientQuestion[] {
+  return ids.flatMap((id) => {
+    const d = derived.decisions.find((x) => x.id === id);
+    if (!d) return [];
+    const open = derived.openQuestions.find((q) => q.decision === id);
+    const conflict =
+      d.conflict && !d.conflict.resolved && !d.conflict.acrossTopics ? d.conflict : null;
+    return [
+      {
+        decision: id,
+        title: d.title,
+        question: open?.question ?? d.preparedQuestion,
+        quickAnswers: conflict
+          ? [conflict.findingA.quote, conflict.findingB.quote]
+          : d.clientAnswers,
+      },
+    ];
+  });
+}
+
+type Card =
+  | { kind: "question"; question: ClientQuestion }
+  | { kind: "picture"; index: number }
+  | { kind: "review" };
 
 export function ClientPortal({
   projectTitle,
   questions,
   includeSketches,
-  initialTraits,
   onSubmit,
 }: {
   projectTitle: string;
-  questions: Array<{ decision: string; title: string; question: string }>;
+  questions: ClientQuestion[];
   includeSketches: boolean;
-  initialTraits?: Record<string, Record<string, "like" | "dislike" | "neutral">>;
-  onSubmit: (
-    answers: Array<{ decision: string; text: string }>,
-    traits: Record<string, Record<string, "like" | "dislike" | "neutral">>
-  ) => void;
+  onSubmit: (answers: ClientAnswer[], traits: TraitMap) => void;
 }) {
-  const orderedSteps: ClientStep[] = [
-    ...(questions.length > 0 ? (["questions"] as const) : []),
-    ...(includeSketches ? (["sketches"] as const) : []),
-    "readback",
+  const cards: Card[] = [
+    ...questions.map((question): Card => ({ kind: "question", question })),
+    ...(includeSketches
+      ? LAYOUT_SKETCHES.map((_, index): Card => ({ kind: "picture", index }))
+      : []),
+    { kind: "review" },
   ];
-
-  const [step, setStep] = useState<ClientStep>(orderedSteps[0]);
-  const [dir, setDir] = useState<"forward" | "back">("forward");
+  const [at, setAt] = useState(0);
+  const [forward, setForward] = useState(true);
+  /** Set when one answer is being changed, to return straight to the review. */
+  const [fixing, setFixing] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [traits, setTraits] = useState<
-    Record<string, Record<string, "like" | "dislike" | "neutral">>
-  >(() => {
-    const base: Record<string, Record<string, "like" | "dislike" | "neutral">> = {};
-    for (const s of LAYOUT_SKETCHES) {
-      base[s.id] = { ...(initialTraits?.[s.id] ?? {}) };
-    }
-    return base;
-  });
+  const [traits, setTraits] = useState<TraitMap>({});
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const card = cards[at];
+  const last = cards.length - 1;
 
-  const stepIdx = orderedSteps.indexOf(step);
-  const progress = (stepIdx + 1) / orderedSteps.length;
-
-  function goTo(next: ClientStep) {
-    const nextIdx = orderedSteps.indexOf(next);
-    setDir(nextIdx >= stepIdx ? "forward" : "back");
-    setStep(next);
+  function go(to: number) {
+    setForward(to > at);
+    setAt(to);
   }
 
-  function handleMarkTrait(
-    sketchId: string,
-    traitId: string,
-    stance: "like" | "dislike" | "neutral"
-  ) {
-    setTraits((prev) => ({
-      ...prev,
-      [sketchId]: { ...(prev[sketchId] ?? {}), [traitId]: stance },
-    }));
+  function next() {
+    go(fixing ? last : at + 1);
+    setFixing(false);
   }
 
-  const filledAnswers = questions
+  function fix(index: number) {
+    setFixing(true);
+    go(index);
+  }
+
+  const given = questions
     .map((q) => ({ ...q, text: (answers[q.decision] ?? "").trim() }))
-    .filter((q) => q.text.length > 0);
-
-  const likedList = LAYOUT_SKETCHES.flatMap((s) =>
-    s.traits
-      .filter((t) => traits[s.id]?.[t.id] === "like")
-      .map((t) => `${t.label} (${s.name})`)
+    .filter((q) => q.text);
+  const marks = LAYOUT_SKETCHES.flatMap((s) =>
+    s.traits.map((t) => ({ ...t, stance: traits[s.id]?.[t.id] ?? "neutral" }))
   );
-  const dislikedList = LAYOUT_SKETCHES.flatMap((s) =>
-    s.traits
-      .filter((t) => traits[s.id]?.[t.id] === "dislike")
-      .map((t) => `${t.label} (${s.name})`)
-  );
-
-  const slideClass = dir === "forward" ? "br-slide-forward" : "br-slide-back";
+  const likes = marks.filter((m) => m.stance === "like").map((m) => m.label);
+  const avoids = marks.filter((m) => m.stance === "dislike").map((m) => m.label);
+  const nothing = given.length + likes.length + avoids.length === 0;
+  const hasText =
+    card.kind === "question" && Boolean(answers[card.question.decision]?.trim());
+  const hasMark =
+    card.kind === "picture" &&
+    Object.values(traits[LAYOUT_SKETCHES[card.index].id] ?? {}).some((s) => s !== "neutral");
 
   return (
-    <div className="mx-auto w-full max-w-[960px] overflow-hidden rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-panel)]">
-      {/* GPU scaleX progress bar */}
-      <div className="h-[2px] w-full bg-[var(--border)]">
-        <div
-          className="br-progress-fill h-full w-full bg-[var(--accent)]"
-          style={{ transform: `scaleX(${progress})` }}
-        />
+    <div className="mx-auto w-full max-w-[44rem]">
+      <p className="text-soft">{projectTitle}</p>
+      <div className="mt-3 flex gap-1.5" aria-hidden="true">
+        {cards.map((_, i) => (
+          <span key={i} className={`h-1.5 flex-1 rounded-full ${i <= at ? "bg-accent" : "bg-raised"}`} />
+        ))}
       </div>
+      <p className="mt-2 text-note text-dim">
+        {card.kind === "review" ? "Last step" : `Step ${at + 1} of ${cards.length}`}
+      </p>
 
-      <div className="p-5 sm:p-7">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-4">
-          <h2 className="text-[18px] font-semibold text-[var(--text)]">
-            {projectTitle}
-          </h2>
-          <span className="font-mono text-xs tabular-nums text-[var(--text-dim)]">
-            {stepIdx + 1}/{orderedSteps.length}
-          </span>
-        </div>
-
-        {step === "questions" && (
-          <div key="questions" className={`${slideClass} mt-5 space-y-4`}>
-            {questions.map((q, idx) => (
-              <div key={q.decision}>
-                <label
-                  htmlFor={`client-q-${q.decision}`}
-                  className="block text-[14px] font-medium text-[var(--text)]"
-                >
-                  {idx + 1}. {q.question}
-                </label>
-                <textarea
-                  id={`client-q-${q.decision}`}
-                  rows={2}
-                  value={answers[q.decision] ?? ""}
-                  onChange={(e) =>
-                    setAnswers((p) => ({ ...p, [q.decision]: e.target.value }))
-                  }
-                  placeholder="Your answer…"
-                  className="mt-1.5 w-full resize-none rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3 py-2 text-[14px] text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
-                />
-              </div>
-            ))}
-
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() =>
-                  goTo(includeSketches ? "sketches" : "readback")
-                }
-                className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#08080a]"
-              >
-                {includeSketches ? "Next: sketches" : "Next: confirm"}
-                <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
-              </button>
-            </div>
-          </div>
+      <div key={at} className={`mt-7 ${forward ? "enter-next" : "enter-back"}`}>
+        {card.kind === "question" && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              next();
+            }}
+          >
+            <StepHeading>
+              <label htmlFor="client-answer">{card.question.question}</label>
+            </StepHeading>
+            <textarea
+              ref={boxRef}
+              id="client-answer"
+              name="client-answer"
+              rows={3}
+              maxLength={2000}
+              value={answers[card.question.decision] ?? ""}
+              onChange={(e) =>
+                setAnswers((p) => ({ ...p, [card.question.decision]: e.target.value }))
+              }
+              placeholder="Type your answer"
+              className="field mt-5 resize-y bg-panel"
+            />
+            {!hasText && (
+              <QuickAnswers
+                options={card.question.quickAnswers}
+                onPick={(text) => {
+                  setAnswers((p) => ({ ...p, [card.question.decision]: text }));
+                  boxRef.current?.focus();
+                }}
+              />
+            )}
+            <Buttons
+              onBack={at > 0 && !fixing ? () => go(at - 1) : undefined}
+              label={fixing ? "Done" : hasText ? "Next" : "I am not sure, skip"}
+              strong={hasText || fixing}
+            />
+          </form>
         )}
 
-        {step === "sketches" && (
-          <div key="sketches" className={`${slideClass} mt-5 space-y-4`}>
-            <p className="text-[13.5px] text-[var(--text-sec)]">
-              Mark traits you like or want to avoid.
+        {card.kind === "picture" && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              next();
+            }}
+          >
+            <StepHeading>{LAYOUT_SKETCHES[card.index].name}</StepHeading>
+            <p className="mt-2 mb-5 text-soft">
+              A rough layout, picture {card.index + 1} of {LAYOUT_SKETCHES.length}. Mark only what you
+              feel strongly about.
             </p>
-            <div className="grid gap-3 md:grid-cols-3">
-              {LAYOUT_SKETCHES.map((sketch) => (
-                <VisualSketchCard
-                  key={sketch.id}
-                  sketch={sketch}
-                  traitStances={traits[sketch.id] ?? {}}
-                  onMarkTrait={handleMarkTrait}
-                />
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between pt-2">
-              {questions.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => goTo("questions")}
-                  className="br-press br-btn-ghost inline-flex items-center gap-1 rounded-[8px] px-3 py-2 text-xs text-[var(--text-sec)]"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  Back
-                </button>
-              ) : (
-                <span />
-              )}
-              <button
-                type="button"
-                onClick={() => goTo("readback")}
-                className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#08080a]"
-              >
-                Next: confirm
-                <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
-              </button>
-            </div>
-          </div>
+            <VisualSketchCard
+              sketch={LAYOUT_SKETCHES[card.index]}
+              stances={traits[LAYOUT_SKETCHES[card.index].id] ?? {}}
+              onMark={(traitId: string, stance: Stance) => {
+                const id = LAYOUT_SKETCHES[card.index].id;
+                setTraits((p) => ({ ...p, [id]: { ...p[id], [traitId]: stance } }));
+              }}
+            />
+            <Buttons
+              onBack={at > 0 && !fixing ? () => go(at - 1) : undefined}
+              label={fixing ? "Done" : hasMark ? "Next" : "Skip this picture"}
+              strong={hasMark || fixing}
+            />
+          </form>
         )}
 
-        {step === "readback" && (
-          <div key="readback" className={`${slideClass} mt-5 space-y-4`}>
-            <p className="text-[14px] text-[var(--text-soft)]">
-              Check your answers. Press <strong>Yes, that&apos;s right</strong> to confirm them.
-            </p>
-
-            <div className="space-y-3 rounded-[10px] bg-[var(--bg-well)] p-4">
-              {filledAnswers.length === 0 ? (
-                <p className="text-[13px] text-[var(--text-dim)]">
-                  No written answers yet.
-                </p>
-              ) : (
-                filledAnswers.map((a) => (
-                  <div
-                    key={a.decision}
-                    className="border-b border-[var(--border)] pb-2.5 last:border-b-0 last:pb-0"
+        {card.kind === "review" && (
+          <div>
+            <StepHeading>Did we get this right?</StepHeading>
+            <p className="mt-2 text-soft">Nothing is sent until you confirm.</p>
+            <ul className="mt-5 divide-y divide-line border-y border-line">
+              {questions.map((q, i) => {
+                const text = (answers[q.decision] ?? "").trim();
+                return (
+                  <li key={q.decision} className="flex items-start gap-3 py-3">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-note text-dim">{q.title}</span>
+                      <span className={`block break-words whitespace-pre-wrap ${text ? "" : "text-dim"}`}>
+                        {text || "Skipped"}
+                      </span>
+                    </span>
+                    <button type="button" onClick={() => fix(i)} className="btn btn-quiet" aria-label={`Change: ${q.title}`}>
+                      <Pencil size={17} aria-hidden="true" />
+                      {text ? "Change" : "Answer"}
+                    </button>
+                  </li>
+                );
+              })}
+              {includeSketches && (
+                <li className="flex items-start gap-3 py-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-note text-dim">Look</span>
+                    {likes.length > 0 && <span className="block">You like: {likes.join(", ")}</span>}
+                    {avoids.length > 0 && <span className="block">Avoid: {avoids.join(", ")}</span>}
+                    {likes.length + avoids.length === 0 && (
+                      <span className="block text-dim">Nothing marked</span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => go(questions.length)}
+                    className="btn btn-quiet"
+                    aria-label="Change: Look"
                   >
-                    <p className="text-xs text-[var(--text-dim)]">{a.title}</p>
-                    <p className="mt-0.5 text-[14px] text-[var(--text)]">
-                      &ldquo;{a.text}&rdquo;
-                    </p>
-                  </div>
-                ))
+                    <Pencil size={17} aria-hidden="true" />
+                    Change
+                  </button>
+                </li>
               )}
-
-              {(likedList.length > 0 || dislikedList.length > 0) && (
-                <div className="border-t border-[var(--border)] pt-3 text-[13px]">
-                  {likedList.length > 0 && (
-                    <p className="text-[var(--text-soft)]">
-                      <span className="font-medium" style={{ color: "var(--ok)" }}>
-                        Like:{" "}
-                      </span>
-                      {likedList.join(", ")}
-                    </p>
-                  )}
-                  {dislikedList.length > 0 && (
-                    <p className="mt-1 text-[var(--text-soft)]">
-                      <span className="font-medium" style={{ color: "var(--danger)" }}>
-                        Avoid:{" "}
-                      </span>
-                      {dislikedList.join(", ")}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                onClick={() =>
-                  goTo(includeSketches ? "sketches" : "questions")
-                }
-                className="br-press br-btn-ghost inline-flex items-center gap-1 rounded-[8px] px-3 py-2 text-xs text-[var(--text-sec)]"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Change
+            </ul>
+            <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <button type="button" onClick={() => go(at - 1)} disabled={at === 0} className="btn btn-quiet sm:-ml-3">
+                <ArrowLeft size={18} aria-hidden="true" />
+                Back
               </button>
               <button
                 type="button"
+                disabled={nothing}
                 onClick={() =>
                   onSubmit(
-                    filledAnswers.map((a) => ({
-                      decision: a.decision,
-                      text: a.text,
-                    })),
+                    given.map((a) => ({ decision: a.decision, text: a.text })),
                     traits
                   )
                 }
-                className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#08080a]"
+                className="btn btn-main"
               >
-                <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
-                Yes, that&apos;s right
+                <Check size={20} aria-hidden="true" />
+                Yes, send my answers
               </button>
             </div>
+            {nothing && (
+              <p className="mt-3 text-note text-dim sm:text-right">Answer at least one question to send.</p>
+            )}
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function Buttons({
+  onBack,
+  label,
+  strong,
+}: {
+  onBack?: () => void;
+  label: string;
+  strong: boolean;
+}) {
+  return (
+    <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {onBack ? (
+        <button type="button" onClick={onBack} className="btn btn-quiet sm:-ml-3">
+          <ArrowLeft size={18} aria-hidden="true" />
+          Back
+        </button>
+      ) : (
+        <span />
+      )}
+      <button type="submit" className={`btn min-h-13 ${strong ? "btn-main" : "btn-second"}`}>
+        {label}
+        <ArrowRight size={20} aria-hidden="true" />
+      </button>
     </div>
   );
 }
