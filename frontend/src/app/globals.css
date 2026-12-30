@@ -1,51 +1,111 @@
 @import "tailwindcss";
 
-/*
- * BriefReady colours. The app sits in soft ink so the brief, on paper, is the
- * brightest thing on screen. Each hue has one meaning everywhere:
- * mint = confirmed and "go", highlighter yellow = unclear, coral = two answers.
- */
 :root {
-  --bg: #181f23;
-  --panel: #212a2f;
-  --raised: #2c373d;
-  --raised-hover: #36434a;
-  --line: rgba(222, 234, 236, 0.13);
-  --line-strong: rgba(222, 234, 236, 0.3);
+  /* Palette extracted directly from trexdevs.nyva.dev */
+  --swatch-black-900: #050507;
+  --swatch-black-800: #0b0b0d;
+  --swatch-black-700: #131316;
+  --swatch-black-400: #08080a;
+  --swatch-black-350: #0f0f11;
+  --swatch-black-300: #2c2e33;
+  --swatch-black-200: #3f4147;
+  --swatch-black-100: #888a91;
+  --swatch-black-50: #a6a8ad;
+  --swatch-card-bg: #161619;
+  --swatch-platinum: #c9cbd1;
+  --swatch-beige-100: #e5e4e2;
+  --swatch-white: #f5f5f4;
+  --swatch-amber-400: #d8be7e;
+  --swatch-amber-500: #c6a664;
+  --swatch-amber-600: #b0904a;
 
-  --text: #f4f2eb;
-  --soft: #d3dadb;
-  --dim: #a5b1b4;
+  /* Semantic roles */
+  --bg: var(--swatch-black-400);
+  --bg-rail: var(--swatch-black-800);
+  --bg-well: var(--swatch-black-350);
+  --bg-panel: var(--swatch-black-700);
+  --surface: var(--swatch-card-bg);
+  --surface-hover: #1c1c20;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-solid: var(--swatch-black-300);
 
-  --accent: #86e0b4;
-  --accent-hover: #a5edca;
-  --on-accent: #0f261b;
+  --text: var(--swatch-white);
+  --text-soft: var(--swatch-beige-100);
+  --text-sec: var(--swatch-black-50);
+  --text-dim: var(--swatch-black-100);
 
-  --ok: #86e0b4;
-  --ok-bg: rgba(134, 224, 180, 0.13);
-  --ask: #f4d163;
-  --ask-bg: rgba(244, 209, 99, 0.13);
-  --clash: #ffa48f;
-  --clash-bg: rgba(255, 164, 143, 0.13);
-  --out: #b7c3cc;
-  --out-bg: rgba(183, 195, 204, 0.1);
+  --accent: var(--swatch-amber-500);
+  --accent-light: var(--swatch-amber-400);
+  --accent-deep: var(--swatch-amber-600);
+  --accent-soft: rgba(198, 166, 100, 0.13);
+  --accent-ring: rgba(198, 166, 100, 0.45);
 
-  --paper: #faf6ec;
-  --paper-ink: #1e2528;
+  /* Semantic requirement status colors (high contrast on #08080a / #161619) */
+  --ok: #5ee9b5;
+  --ok-strong: #00bb7f;
+  --ok-bg: rgba(0, 187, 127, 0.12);
+  --ok-border: rgba(94, 233, 181, 0.28);
 
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --warn: #d8be7e;
+  --warn-strong: #c6a664;
+  --warn-bg: rgba(198, 166, 100, 0.13);
+  --warn-border: rgba(216, 190, 126, 0.34);
+
+  --danger: #ff8c8f;
+  --danger-strong: #fb2c36;
+  --danger-bg: rgba(251, 44, 54, 0.11);
+  --danger-border: rgba(255, 101, 104, 0.32);
+
+  --muted-status: #c9cbd1;
+  --muted-status-bg: rgba(201, 203, 209, 0.08);
+  --muted-status-border: rgba(201, 203, 209, 0.22);
+
+  /* Motion tokens (Emil Kowalski's UI curves) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* The same palette by the names the guided screens use */
+  --panel: #131316;
+  --raised: #1c1c20;
+  --raised-hover: #27272c;
+  --line: rgba(255, 255, 255, 0.12);
+  --line-strong: #6b6d75;
+  --soft: #c9cbd1;
+  --dim: #a6a8ad;
+  --on-accent: #08080a;
+  --ask: #d8be7e;
+  --ask-bg: rgba(198, 166, 100, 0.14);
+  --clash: #ff8c8f;
+  --clash-bg: rgba(251, 44, 54, 0.13);
+  --out: #c9cbd1;
+  --paper: #f8f6f1;
+  --paper-well: #efe6cf;
+  --ink: #151518;
+  --ink-soft: #55555c;
+  --ink-line: rgba(21, 21, 24, 0.15);
+  --ink-ok: #047857;
+  --ink-ask: #6b5218;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
 }
 
 @theme inline {
   --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-accent: var(--accent);
+  --color-text: var(--text);
   --color-panel: var(--panel);
   --color-raised: var(--raised);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
-  --color-text: var(--text);
   --color-soft: var(--soft);
   --color-dim: var(--dim);
-  --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
   --color-ok: var(--ok);
   --color-ok-bg: var(--ok-bg);
@@ -54,11 +114,13 @@
   --color-clash: var(--clash);
   --color-clash-bg: var(--clash-bg);
   --color-out: var(--out);
-  --color-out-bg: var(--out-bg);
   --color-paper: var(--paper);
-  --color-paper-ink: var(--paper-ink);
-  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
-  --font-display: var(--font-bricolage), var(--font-geist-sans), sans-serif;
+  --color-paper-well: var(--paper-well);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-line: var(--ink-line);
+  --color-ink-ok: var(--ink-ok);
+  --color-ink-ask: var(--ink-ask);
   --text-note: 0.9375rem;
   --text-note--line-height: 1.5;
   --text-body: 1.0625rem;
@@ -67,8 +129,10 @@
   --text-lead--line-height: 1.55;
   --text-title: 1.75rem;
   --text-title--line-height: 1.2;
-  --text-hero: clamp(2.25rem, 1.5rem + 3.2vw, 3.5rem);
+  --text-hero: clamp(2.25rem, 1.6rem + 2.8vw, 3.375rem);
   --text-hero--line-height: 1.06;
+  --font-sans: var(--font-geist-sans), "Geist", system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
 }
 
 html {
@@ -79,22 +143,16 @@ html {
 body {
   background-color: var(--bg);
   color: var(--text);
-  font-family: var(--font-sans);
-  font-size: 1.0625rem;
-  line-height: 1.6;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-h1,
-h2,
-h3 {
-  text-wrap: balance;
-}
-
 ::selection {
-  background: var(--ask);
-  color: #1e2528;
+  background: rgba(198, 166, 100, 0.32);
+  color: #f5f5f4;
 }
 
 input,
@@ -116,15 +174,267 @@ select {
   cursor: pointer;
 }
 
-:focus-visible {
-  outline: 3px solid var(--ask);
-  outline-offset: 3px;
-  border-radius: 6px;
+/* A page behind an open overlay keeps its place. */
+html:has(dialog[open]) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
 }
 
-/* Headings receive focus when a new step opens, only for screen readers. */
+/* Subtle themed scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-rail);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--swatch-black-300);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--swatch-black-200);
+}
+
+/* Keyboard focus ring */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
+
+.on-paper :focus-visible {
+  outline-color: var(--ink);
+}
+
+/* Headings receive focus when a step opens, only for screen readers. */
 [tabindex="-1"]:focus-visible {
   outline: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Tactile button feedback (Emil recipe: scale 0.97, 160ms ease-out) */
+.br-press {
+  transition:
+    transform 160ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.br-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .br-row-hover:hover {
+    background-color: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+  .br-btn-primary:hover:not(:disabled) {
+    background-color: var(--accent-light);
+  }
+  .br-btn-ghost:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+  }
+  .br-btn-subtle:hover:not(:disabled) {
+    background-color: #1f1f24;
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+}
+
+/* Panel & popover transitions — never scale(0), transform-origin aware */
+.br-popover {
+  transform-origin: top right;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out),
+    visibility 180ms var(--ease-out);
+}
+
+.br-popover[data-open="false"] {
+  opacity: 0;
+  transform: scale(0.96) translateY(-4px);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.br-popover[data-open="true"] {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  visibility: visible;
+}
+
+/* Toast transition (Sonner-inspired fast confirmation) */
+.br-toast {
+  transition:
+    opacity 220ms ease,
+    transform 220ms var(--ease-out),
+    visibility 220ms ease;
+}
+
+.br-toast[data-open="false"] {
+  opacity: 0;
+  transform: translateY(12px) scale(0.97);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.br-toast[data-open="true"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  visibility: visible;
+}
+
+/* Directional view swaps (choreograph Step 5: forward enters right, back enters left) */
+@keyframes brSlideForward {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes brSlideBack {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes brViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes brCheckPop {
+  0% {
+    transform: scale(0.9);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.br-view-enter {
+  animation: brViewEnter 190ms var(--ease-out) both;
+}
+
+.br-slide-forward {
+  animation: brSlideForward 200ms var(--ease-out) both;
+}
+
+.br-slide-back {
+  animation: brSlideBack 200ms var(--ease-out) both;
+}
+
+.br-check-pop {
+  animation: brCheckPop 160ms var(--ease-out) both;
+}
+
+/* Tab indicator using transform (GPU-composited, zero layout thrash) */
+.br-tab-indicator {
+  transition:
+    transform 220ms var(--ease-in-out),
+    width 220ms var(--ease-in-out);
+  will-change: transform;
+}
+
+/* Step progress fill using scaleX only (GPU-composited) */
+.br-progress-fill {
+  transform-origin: left center;
+  transition: transform 240ms var(--ease-out);
+}
+
+/* Subtle highlight pulse when jumping between transcript and decision row */
+@keyframes brPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(198, 166, 100, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(198, 166, 100, 0);
+  }
+}
+
+.br-jump-pulse {
+  animation: brPulse 500ms var(--ease-out);
+}
+
+/* Source inline highlights */
+.br-hl-confirmed {
+  background-color: rgba(0, 187, 127, 0.14);
+  box-shadow: inset 0 -1.5px 0 rgba(94, 233, 181, 0.5);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.br-hl-unclear {
+  background-color: rgba(198, 166, 100, 0.16);
+  box-shadow: inset 0 -1.5px 0 rgba(216, 190, 126, 0.6);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.br-hl-conflict {
+  background-color: rgba(251, 44, 54, 0.17);
+  box-shadow: inset 0 -1.5px 0 rgba(255, 101, 104, 0.7);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.br-hl-ruled_out {
+  background-color: rgba(201, 203, 209, 0.1);
+  text-decoration: line-through;
+  text-decoration-color: rgba(201, 203, 209, 0.65);
+  border-radius: 3px;
+  padding: 1px 2px;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.br-hl-vague {
+  background-color: rgba(198, 166, 100, 0.1);
+  border-bottom: 1px dashed rgba(216, 190, 126, 0.65);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+.br-hl-active {
+  background-color: rgba(216, 190, 126, 0.34);
+  box-shadow: 0 0 0 1.5px var(--accent-light);
 }
 
 /* In a layer, so a single utility class can still adjust one button. */
@@ -137,7 +447,7 @@ select {
     gap: 0.5rem;
     min-height: 2.875rem;
     padding: 0.5rem 1.125rem;
-    border-radius: 0.75rem;
+    border-radius: 0.5625rem;
     border: 1px solid transparent;
     font-size: 1rem;
     font-weight: 600;
@@ -150,7 +460,7 @@ select {
   }
 
   .btn:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.97);
   }
 
   .btn:disabled {
@@ -184,7 +494,7 @@ select {
 
   @media (hover: hover) {
     .btn-main:hover:not(:disabled) {
-      background: var(--accent-hover);
+      background: var(--accent-light);
     }
     .btn-second:hover:not(:disabled) {
       background: var(--raised-hover);
@@ -199,8 +509,8 @@ select {
   .chip {
     min-height: 2.75rem;
     padding: 0.4rem 1rem;
-    border-radius: 999px;
-    border: 1px dashed var(--line-strong);
+    border-radius: 0.5625rem;
+    border: 1px solid var(--line-strong);
     color: var(--soft);
     font-size: 1rem;
     line-height: 1.3;
@@ -209,8 +519,7 @@ select {
 
   @media (hover: hover) {
     .chip:hover {
-      border-style: solid;
-      background: var(--panel);
+        background: var(--panel);
       color: var(--text);
     }
   }
@@ -219,9 +528,9 @@ select {
   .field {
     width: 100%;
     min-height: 3rem;
-    border-radius: 0.75rem;
+    border-radius: 0.5625rem;
     border: 1px solid var(--line-strong);
-    background: var(--bg);
+    background: var(--bg-well);
     color: var(--text);
     padding: 0.7rem 0.95rem;
     font-size: 1.0625rem;
@@ -237,7 +546,7 @@ select {
     outline: 2px solid var(--accent);
     outline-offset: 0;
     border-color: transparent;
-    border-radius: 0.75rem;
+    border-radius: 0.5625rem;
   }
 
   .check {
@@ -311,20 +620,20 @@ select {
 
 /* ---------- Movement ---------- */
 .enter {
-  animation: enter 320ms var(--ease-out) both;
+  animation: enter 320ms var(--ease-out) backwards;
 }
 
 .enter-later {
-  animation: enter 420ms var(--ease-out) both;
+  animation: enter 420ms var(--ease-out) backwards;
   animation-delay: calc(var(--i, 0) * 260ms + 760ms);
 }
 
 .enter-next {
-  animation: enterNext 300ms var(--ease-out) both;
+  animation: enterNext 300ms var(--ease-out) backwards;
 }
 
 .enter-back {
-  animation: enterBack 300ms var(--ease-out) both;
+  animation: enterBack 300ms var(--ease-out) backwards;
 }
 
 @keyframes enter {
@@ -377,20 +686,206 @@ select {
   transform: translate(-50%, 0);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    animation-delay: 0ms !important;
-    transition-duration: 1ms !important;
-    scroll-behavior: auto !important;
+
+
+@layer components {
+  /* ---------- Buttons on paper ---------- */
+  .btn-ink {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .btn-sheet {
+    background: #fffdf8;
+    border-color: #8d8468;
+    color: var(--ink);
+  }
+
+  .btn-plain {
+    background: transparent;
+    color: var(--ink-ask);
+    padding-inline: 0.625rem;
+  }
+
+  @media (hover: hover) {
+    .btn-ink:hover:not(:disabled) {
+      background: #34343a;
+    }
+    .btn-sheet:hover:not(:disabled) {
+      background: #fff;
+      border-color: var(--ink);
+    }
+    .btn-plain:hover:not(:disabled) {
+      background: rgba(21, 21, 24, 0.07);
+      color: var(--ink);
+    }
+  }
+
+  .field-sheet {
+    background: #fffdf8;
+    border-color: #8d8468;
+    color: var(--ink);
+    color-scheme: light;
+  }
+
+  .field-sheet::placeholder {
+    color: var(--ink-soft);
+  }
+
+  .field-sheet:focus {
+    outline-color: var(--ink);
+  }
+
+  /* ---------- The client's words while checking ---------- */
+  .words {
+    color: var(--dim);
+  }
+
+  .words p[data-on] {
+    color: var(--text);
+  }
+
+  .words .mark {
+    background: none;
+    box-shadow: none;
+    padding: 0.05em 0;
+    margin: 0;
+    border-radius: 0.2em;
+    transition: color 160ms var(--ease-out);
+  }
+
+  .words .mark-ok {
+    color: var(--text-soft);
+    box-shadow: inset 0 -2px 0 rgba(94, 233, 181, 0.65);
+  }
+
+  .words .mark-ask,
+  .words .mark-clash {
+    box-shadow: inset 0 -2px 0 rgba(216, 190, 126, 0.5);
+  }
+
+  .words .mark-active {
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: none;
+    outline: none;
+    padding: 0.08em 0.3em;
+    border-radius: 0.25em;
+    font-weight: 600;
+  }
+
+  @media (hover: hover) {
+    .words [role="button"]:not(.mark-active):hover {
+      color: var(--text);
+    }
+  }
+
+  /* In the example: green is known, gold is a question. */
+  .two-tone .mark-clash {
+    --mark: var(--ask);
+  }
+
+  .blank {
+    display: block;
+    width: min(60%, 15rem);
+    height: 2px;
+    background: repeating-linear-gradient(90deg, #aaa592 0 9px, transparent 9px 15px);
   }
 }
 
-/* The brief page: a printed sheet, in a light and a dark version */
+/* The line that joins the client's words to the blank they belong to. */
+.wire {
+  stroke-dasharray: 1;
+  animation: wire 420ms var(--ease-out) backwards;
+}
+
+@keyframes wire {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+.unfold {
+  animation: unfold 260ms var(--ease-out) backwards;
+}
+
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+dialog.overlay {
+  width: 100%;
+  max-width: 74rem;
+  height: calc(100dvh - 3rem);
+  max-height: none;
+  margin: auto auto 0;
+  border-radius: 1.125rem 1.125rem 0 0;
+  background: var(--bg-panel);
+  color: var(--text);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+dialog.overlay::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+dialog.overlay[open] {
+  animation: sheetUp 280ms var(--ease-drawer) backwards;
+}
+
+dialog.overlay[open]::backdrop {
+  animation: brFadeOnly 200ms ease backwards;
+}
+
+@keyframes sheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+
+/* Reduced motion: keep comprehension fades, remove positional travel */
+@media (prefers-reduced-motion: reduce) {
+  .br-press,
+  .br-popover,
+  .br-toast,
+  .br-view-enter,
+  .br-slide-forward,
+  .br-slide-back,
+  .br-check-pop,
+  .br-jump-pulse,
+  .br-tab-indicator,
+  .br-progress-fill {
+    animation-name: brFadeOnly !important;
+    animation-duration: 140ms !important;
+    transition-property: opacity, background-color, border-color, color, visibility !important;
+    transform: none !important;
+  }
+
+  .br-popover[data-open="false"],
+  .br-toast[data-open="false"] {
+    transform: none !important;
+  }
+}
+
+@keyframes brFadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Canva-style document studio canvas & printable sheet themes */
 .br-studio-canvas {
-  background-color: #12181b;
+  background-color: #070709;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 .br-doc-sheet {
@@ -402,14 +897,14 @@ select {
 
 .br-doc-paper {
   color-scheme: light;
-  --doc-bg: var(--paper);
+  --doc-bg: #f8f6f1;
   --doc-surface: #efece4;
   --doc-text: #151518;
   --doc-text-soft: #36363c;
-  --doc-text-dim: #5c5c64;
+  --doc-text-dim: #686870;
   --doc-border: rgba(21, 21, 24, 0.12);
   --doc-border-strong: rgba(21, 21, 24, 0.22);
-  --doc-accent: #6b5413;
+  --doc-accent: #80621f;
   --doc-ok: #047857;
   --doc-ok-bg: rgba(4, 120, 87, 0.09);
   --doc-warn: #92600e;
@@ -420,7 +915,7 @@ select {
   background-color: var(--doc-bg);
   color: var(--doc-text);
   border-color: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 .br-doc-paper ::selection {
@@ -429,25 +924,25 @@ select {
 }
 
 .br-doc-dark {
-  --doc-bg: #212a2f;
-  --doc-surface: #2c373d;
+  --doc-bg: #131316;
+  --doc-surface: #1b1b20;
   --doc-text: #f5f5f4;
   --doc-text-soft: #c9cbd1;
-  --doc-text-dim: #a5b1b4;
+  --doc-text-dim: #888a91;
   --doc-border: rgba(255, 255, 255, 0.08);
   --doc-border-strong: rgba(255, 255, 255, 0.18);
-  --doc-accent: #f4d163;
-  --doc-ok: #86e0b4;
+  --doc-accent: #d8be7e;
+  --doc-ok: #5ee9b5;
   --doc-ok-bg: rgba(0, 187, 127, 0.12);
-  --doc-warn: #f4d163;
+  --doc-warn: #d8be7e;
   --doc-warn-bg: rgba(198, 166, 100, 0.13);
-  --doc-danger: #ffa48f;
+  --doc-danger: #ff8c8f;
   --doc-danger-bg: rgba(251, 44, 54, 0.12);
   --doc-focus-bg: rgba(198, 166, 100, 0.08);
   background-color: var(--doc-bg);
   color: var(--doc-text);
   border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 }
 
 /* Direct editable contentEditable placeholder */
@@ -473,15 +968,52 @@ select {
   margin: 0.2rem 0;
 }
 
-/* ---------- Print: only the sheet, in ink on white ---------- */
-/* Shown on paper only. */
+/* Side notes rail smooth reveal */
+@keyframes brRailEnter {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.br-rail-enter {
+  animation: brRailEnter 200ms var(--ease-out) both;
+}
+
+/* Shown on paper only */
 .br-print-only {
   display: none;
+}
+
+/* High-contrast print styling for 1-page Call Sheet and Brief */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @media print {
   .br-print-only {
     display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .br-keep-together {
+    break-inside: avoid;
+  }
+
+  h2,
+  h3 {
+    break-after: avoid;
   }
 
   @page {
@@ -501,37 +1033,26 @@ select {
 
   .br-studio-canvas {
     background: #ffffff !important;
+    background-image: none !important;
     padding: 0 !important;
   }
 
   .br-print-sheet {
+    background: #ffffff !important;
+    color: #111111 !important;
     border: none !important;
     box-shadow: none !important;
     padding: 0 !important;
     margin: 0 !important;
     max-width: 100% !important;
     width: 100% !important;
+    border-radius: 0 !important;
   }
 
-  .br-print-sheet,
   .br-print-sheet * {
     color: #111111 !important;
     background: transparent !important;
-    border-color: #c4c4cc !important;
+    border-color: #d4d4d8 !important;
     box-shadow: none !important;
-    animation: none !important;
-  }
-
-  .br-print-sheet textarea {
-    resize: none !important;
-  }
-
-  .br-keep-together {
-    break-inside: avoid;
-  }
-
-  h2,
-  h3 {
-    break-after: avoid;
   }
 }

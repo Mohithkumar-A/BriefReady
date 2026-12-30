@@ -9,12 +9,13 @@ import { hashToken } from "@/lib/storage";
 import { workspace } from "@/lib/workspace";
 import { ClientPortal, clientQuestions } from "./ClientPortal";
 import { saveClientAnswers } from "./useProjectActions";
-import { StepHeading } from "./ui";
+import { CopyButton, StepHeading } from "./ui";
 
 type State =
   | { status: "loading" }
   | { status: "closed" }
   | { status: "done" }
+  | { status: "failed"; answers: string }
   | { status: "ready"; project: Project; link: ClientLink };
 
 async function findLink(token: string): Promise<State> {
@@ -64,6 +65,17 @@ export function ClientLinkPage() {
     );
   }
 
+  if (state.status === "failed") {
+    return (
+      <Notice title="Your answers could not be saved">
+        This browser does not keep them. Copy your answers and send them in your chat instead.
+        <span className="mt-5 block">
+          <CopyButton label="Copy my answers" getText={() => state.answers} />
+        </span>
+      </Notice>
+    );
+  }
+
   const { project, link } = state;
   return (
     <ClientPortal
@@ -72,7 +84,11 @@ export function ClientLinkPage() {
       includeSketches={link.includeSketches}
       onSubmit={(answers, traits) => {
         saveClientAnswers(project.id, link.id, answers, traits);
-        setState({ status: "done" });
+        setState(
+          workspace.getSnapshot().saveFailed
+            ? { status: "failed", answers: answers.map((a) => a.text).join("\n") }
+            : { status: "done" }
+        );
       }}
     />
   );
@@ -88,14 +104,14 @@ function Notice({
   done?: boolean;
 }) {
   return (
-    <div className="enter mx-auto max-w-[44rem] rounded-2xl bg-panel p-7">
+    <div className="enter mx-auto max-w-[44rem] rounded-xl bg-panel p-7">
       {done && (
         <span className="mb-4 grid h-12 w-12 place-items-center rounded-full bg-accent text-on-accent">
           <Check size={26} strokeWidth={3} aria-hidden="true" />
         </span>
       )}
       <StepHeading>{title}</StepHeading>
-      <p className="mt-2 text-soft">{children}</p>
+      <div className="mt-2 text-soft">{children}</div>
     </div>
   );
 }

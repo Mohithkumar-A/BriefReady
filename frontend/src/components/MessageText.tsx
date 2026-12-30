@@ -42,6 +42,7 @@ export function MessageText({
   message,
   derived,
   activeDecision,
+  lit,
   onPickPhrase,
   animate = false,
   onlyLine,
@@ -49,6 +50,8 @@ export function MessageText({
   message: Message;
   derived: DerivedProject;
   activeDecision?: string | null;
+  /** Phrases to light up, when a point rests on words filed under another one. */
+  lit?: Set<string>;
   onPickPhrase?: (decisionId: string, findingId: string) => void;
   animate?: boolean;
   onlyLine?: number;
@@ -75,9 +78,19 @@ export function MessageText({
       {lines.map((line, i) => {
         if (onlyLine !== undefined && onlyLine !== i + 1) return null;
         if (!line.trim()) return <br key={i} />;
+        const pieces = cut(line, all.filter((e) => e.finding.line === i + 1));
+        const isLit = (e?: EvaluatedFinding) =>
+          e !== undefined &&
+          (lit ? lit.has(e.finding.id) : activeDecision === e.finding.decision);
         return (
-          <p key={i} data-message={message.id} data-line={i + 1} className="mt-2 break-words first:mt-0">
-            {cut(line, all.filter((e) => e.finding.line === i + 1)).map((piece) => {
+          <p
+            key={i}
+            data-message={message.id}
+            data-line={i + 1}
+            data-on={pieces.some((p) => isLit(p.found)) ? "" : undefined}
+            className="mt-2 break-words first:mt-0"
+          >
+            {pieces.map((piece) => {
               if (!piece.found) return <Fragment key={piece.start}>{piece.text}</Fragment>;
               const { finding, outcome } = piece.found;
               const kind: StatusKind = clashing.has(finding.id)
@@ -86,7 +99,7 @@ export function MessageText({
                   ? "unclear"
                   : outcome;
               const cls = `mark ${MARK[kind]} ${animate ? "mark-draw" : ""} ${
-                activeDecision === finding.decision ? "mark-active" : ""
+                isLit(piece.found) ? "mark-active" : ""
               }`;
               const style = animate
                 ? ({ "--i": order.get(finding.id) ?? 0 } as React.CSSProperties)
@@ -97,6 +110,7 @@ export function MessageText({
                 // Not a <button>: those cannot wrap across lines or be selected.
                 <span
                   key={piece.start}
+                  data-finding={finding.id}
                   role="button"
                   tabIndex={0}
                   className={`${cls} cursor-pointer`}
@@ -115,7 +129,7 @@ export function MessageText({
                   {piece.text}
                 </span>
               ) : (
-                <mark key={piece.start} className={cls} style={style}>
+                <mark key={piece.start} data-finding={finding.id} className={cls} style={style}>
                   {piece.text}
                 </mark>
               );

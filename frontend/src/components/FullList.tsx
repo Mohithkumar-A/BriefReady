@@ -1,29 +1,36 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, ChevronDown, Plus, X } from "lucide-react";
+import { ChevronDown, Plus, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { FIXED_DECISIONS } from "@/lib/decisions";
 import { AIReading, DecisionView, DerivedProject, Priority, Project } from "@/lib/schema";
 import { MarkKey, MessageText } from "./MessageText";
 import { ProjectActions } from "./useProjectActions";
-import { Status, StatusKind, StepHeading, statusOf } from "./ui";
+import { Status, StatusKind, statusOf } from "./ui";
 
 type Filter = "all" | "open" | "confirmed" | "conflict" | "ruled_out";
 
-/** Every point at once, for people who prefer a list or mark the message by hand. */
+/**
+ * Every point at once, over the page: for people who prefer a list or mark the
+ * message by hand. Closing it leaves the page exactly where it was.
+ */
 export function FullList({
   project,
   derived,
   actions,
-  onGuided,
-  onNext,
+  onClose,
 }: {
   project: Project;
   derived: DerivedProject;
   actions: ProjectActions;
-  onGuided: () => void;
-  onNext: () => void;
+  onClose: () => void;
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, []);
   const [filter, setFilter] = useState<Filter>("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -59,27 +66,26 @@ export function FullList({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] px-4 pt-7 pb-16 sm:px-6 sm:pt-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <StepHeading>{byHand ? "Mark the message yourself" : "The full list"}</StepHeading>
-          <p className="mt-2 text-soft">
-            Select any words in the message to add them. Open a point to change it.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={onGuided} className="btn btn-quiet">
-            <ArrowLeft size={18} aria-hidden="true" />
-            One at a time
-          </button>
-          <button type="button" onClick={onNext} className="btn btn-second">
-            {derived.openQuestions.length > 0 ? "Ask the client" : "Open the brief"}
-            <ArrowRight size={18} aria-hidden="true" />
-          </button>
-        </div>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="all-points-title"
+      className="overlay"
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) dialogRef.current?.close();
+      }}
+    >
+      <div className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-line bg-[var(--bg-panel)] px-4 py-2.5 sm:px-8">
+        <h2 id="all-points-title" className="text-lead font-semibold">
+          {byHand ? "Mark the message yourself" : "All points"}
+        </h2>
+        <button type="button" onClick={() => dialogRef.current?.close()} className="btn btn-main min-h-11">
+          Done
+        </button>
       </div>
-
-      <div className="mt-7 grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-10">
+      <div className="px-4 pt-5 pb-16 sm:px-8">
+        <p className="text-soft">Select words in the message to add them. Open a point to change it.</p>
+      <div className="mt-5 grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-10">
         <Transcript project={project} derived={derived} actions={actions} activeId={openId} onShow={show} />
 
         <section aria-label="Points">
@@ -90,7 +96,7 @@ export function FullList({
                 type="button"
                 aria-pressed={active === key}
                 onClick={() => setFilter(key)}
-                className={`btn px-3.5 font-medium ${active === key ? "border-accent bg-ok-bg text-text" : "btn-second"}`}
+                className={`btn px-3.5 font-medium ${active === key ? "border-accent bg-ask-bg text-text" : "btn-second"}`}
               >
                 {label} <span className="text-dim tabular-nums">{n}</span>
               </button>
@@ -125,7 +131,8 @@ export function FullList({
           )}
         </section>
       </div>
-    </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -167,7 +174,7 @@ function PointRow({
 
   return (
     <li id={`point-${d.id}`} className="scroll-mt-32">
-      <h2>
+      <h3>
         <button
           type="button"
           aria-expanded={open}
@@ -185,7 +192,7 @@ function PointRow({
             className={`shrink-0 text-dim transition-transform ${open ? "rotate-180" : ""}`}
           />
         </button>
-      </h2>
+      </h3>
 
       {open && (
         <div className="enter pb-5">
@@ -250,7 +257,7 @@ function PointRow({
           {d.activeFindings.length > 0 && (
             <ul className="space-y-1.5">
               {d.activeFindings.map((e) => (
-                <li key={e.finding.id} className="flex items-center gap-2 rounded-lg bg-panel pl-3">
+                <li key={e.finding.id} className="flex items-center gap-2 rounded-lg bg-raised pl-3">
                   <span className="min-w-0 flex-1 py-2 break-words">&ldquo;{e.finding.quote}&rdquo;</span>
                   <button
                     type="button"
@@ -336,7 +343,7 @@ function AddPoint({
   const ready = title.trim().length >= 2 && question.trim().length >= 5;
   return (
     <form
-      className="mt-4 space-y-4 rounded-2xl bg-panel p-5"
+      className="mt-4 space-y-4 rounded-xl bg-raised p-5"
       onSubmit={(e) => {
         e.preventDefault();
         if (ready) onAdd(title.trim(), priority, question.trim());
@@ -486,7 +493,7 @@ function Transcript({
     <section aria-label="The client's words" className="lg:sticky lg:top-24">
       <div ref={rootRef} className="space-y-3">
         {project.messages.map((m) => (
-          <figure key={m.id} className="rounded-2xl rounded-tl-sm bg-panel px-5 py-4">
+          <figure key={m.id} className="rounded-xl rounded-tl-sm bg-raised px-5 py-4">
             {project.messages.length > 1 && (
               <figcaption className="mb-2 text-note text-dim">{m.label}</figcaption>
             )}
@@ -508,7 +515,7 @@ function Transcript({
 
       {picked && (
         <form
-          className="enter mt-3 rounded-2xl border border-line-strong bg-raised p-5"
+          className="enter mt-3 rounded-xl border border-line-strong bg-raised p-5"
           onSubmit={(e) => {
             e.preventDefault();
             const done = actions.markPhrase({ ...picked, decision: topic, reading });

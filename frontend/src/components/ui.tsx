@@ -63,7 +63,7 @@ export function StepHeading({
     if (focusOnOpen) ref.current?.focus({ preventScroll: true });
   }, [focusOnOpen]);
   return (
-    <h1 ref={ref} tabIndex={-1} className={`font-display text-title font-semibold ${className}`}>
+    <h1 ref={ref} tabIndex={-1} className={`text-title font-semibold ${className}`}>
       {children}
     </h1>
   );

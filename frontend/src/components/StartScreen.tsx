@@ -53,9 +53,11 @@ export function StartScreen({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] px-4 pt-8 pb-16 sm:px-6 sm:pt-14">
+    <div className="lg:grid lg:grid-cols-2">
+      <div className="px-4 pt-7 pb-10 sm:px-8 sm:pt-12 lg:px-10 xl:pt-16">
+        <div className="mx-auto max-w-[36rem] lg:mr-4 xl:mr-8">
       {damaged && (
-        <div role="alert" className="mb-8 rounded-2xl bg-clash-bg p-5">
+        <div role="alert" className="mb-8 rounded-xl bg-clash-bg p-5">
           <p className="flex gap-3 font-medium">
             <TriangleAlert size={22} className="mt-0.5 shrink-0 text-clash" aria-hidden="true" />
             Some of your saved work could not be read. We kept a copy, so nothing is thrown away yet.
@@ -71,14 +73,11 @@ export function StartScreen({
         </div>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-14">
-        <div>
-          <h1 className="font-display text-hero font-bold tracking-[-0.02em]">
+          <h1 className="text-hero font-semibold tracking-[-0.03em]">
             Turn a client&rsquo;s message into a clear brief
           </h1>
-          <p className="mt-4 max-w-[46ch] text-lead text-soft">
-            For freelancers. See what is confirmed, what is still missing, and what to ask before you
-            quote.
+          <p className="mt-3 text-lead text-soft">
+            See what is confirmed, what is missing and what to ask.
           </p>
 
           <form onSubmit={submit} className="mt-7" noValidate>
@@ -131,7 +130,7 @@ export function StartScreen({
                 <SlidersHorizontal size={18} aria-hidden="true" />
                 More options
               </summary>
-              <div className="mt-2 space-y-1 rounded-2xl bg-panel p-4">
+              <div className="mt-2 space-y-1 rounded-xl bg-panel p-4">
                 <label className="flex min-h-11 items-start gap-3 py-1.5">
                   <input
                     type="checkbox"
@@ -193,9 +192,9 @@ export function StartScreen({
             </section>
           )}
         </div>
-
-        <LiveExample onOpen={onOpenSample} />
       </div>
+
+      <LiveExample onOpen={onOpenSample} />
     </div>
   );
 }

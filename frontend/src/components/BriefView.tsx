@@ -3,6 +3,8 @@
 import {
   ArrowLeft,
   Bold,
+  Check,
+  Copy,
   Download,
   Italic,
   List,
@@ -14,11 +16,26 @@ import {
   Trash2,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BRIEF_SECTIONS, formatBriefMarkdown } from "@/lib/format";
+import { formatBriefMarkdown } from "@/lib/format";
 import { htmlToMarkdown, sanitizeHtml } from "@/lib/html";
 import { BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
-import { ProjectActions } from "./useProjectActions";
-import { CopyButton } from "./ui";
+
+/** What a field shows on paper, where it wraps like ordinary text. */
+function PrintedText({
+  className = "",
+  style,
+  children,
+}: {
+  className?: string;
+  style?: React.CSSProperties;
+  children: string;
+}) {
+  return (
+    <span className={`br-print-only ${className}`} style={style}>
+      {children}
+    </span>
+  );
+}
 
 /** A text field that always shows its whole text, on screen and on paper. */
 function GrowingField({
@@ -62,6 +79,7 @@ function GrowingField({
     };
   }, [fit]);
   return (
+    <>
     <textarea
       ref={ref}
       rows={1}
@@ -74,10 +92,15 @@ function GrowingField({
           e.currentTarget.blur();
         }
       }}
-      className={`block w-full resize-none overflow-hidden bg-transparent outline-none ${className}`}
+      className={`br-no-print block w-full resize-none overflow-hidden bg-transparent outline-none ${className}`}
       style={style}
       {...rest}
     />
+      {/* A text box keeps its on-screen height on paper and would cut long answers. */}
+      <PrintedText className={className} style={style}>
+        {value}
+      </PrintedText>
+    </>
   );
 }
 
@@ -135,93 +158,114 @@ function RichEditable({
   );
 }
 
-/** One editable line of the brief, with the client's own words below it. */
+/**
+ * Editable decision row inside the printable freelancer brief.
+ * Shows the client's exact quote inline right below the editable value
+ * so traceability stays intact with zero side rail needed.
+ */
 function BriefFieldRow({
   d,
+  draftValue,
   isFirst,
-  onEdit,
+  onChangeDraft,
+  onCommit,
 }: {
   d: DecisionView;
+  draftValue: string | undefined;
   isFirst: boolean;
-  onEdit: (d: DecisionView, text: string) => void;
+  onChangeDraft: (id: string, val: string) => void;
+  onCommit: (d: DecisionView) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const conflict = d.conflict && !d.conflict.resolved ? d.conflict : null;
-  const confirmed = d.status === "confirmed";
-  const saved = confirmed ? d.briefLine : "";
-  const value = draft ?? saved;
+  const isConflict = Boolean(d.conflict && !d.conflict.resolved);
+  const isConfirmed = d.status === "confirmed";
+  const isOpen = d.status === "unclear" || d.status === "missing";
+
+  const value =
+    draftValue !== undefined
+      ? draftValue
+      : isConfirmed || d.editedText
+        ? d.briefLine
+        : "";
+
+  const placeholder = isConflict
+    ? `Pick final answer ("${d.conflict!.findingA.quote}" vs "${d.conflict!.findingB.quote}")`
+    : d.status === "unclear" && d.originalQuote
+      ? `Clarify "${d.originalQuote}" — click to type…`
+      : "To be confirmed — click to fill…";
 
   return (
     <div
-      className="br-keep-together grid grid-cols-1 gap-1 px-2.5 py-3 sm:grid-cols-[11.5rem_minmax(0,1fr)] sm:gap-5"
+      className="br-keep-together grid grid-cols-1 gap-1 rounded-[6px] px-2.5 py-2.5 transition-colors duration-150 sm:grid-cols-[185px_minmax(0,1fr)] sm:items-baseline sm:gap-5"
       style={{
         borderTop: isFirst ? "none" : "1px solid var(--doc-border)",
-        backgroundColor: conflict ? "var(--doc-danger-bg)" : "transparent",
+        backgroundColor: isConflict ? "var(--doc-danger-bg)" : "transparent",
       }}
     >
-      <label
-        htmlFor={`brief-${d.id}`}
-        className="pt-0.5 text-note font-semibold"
-        style={{ color: "var(--doc-text)" }}
-      >
-        {d.title}
-      </label>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="text-[13.5px] font-medium"
+          style={{
+            color: isConflict ? "var(--doc-danger)" : "var(--doc-text)",
+          }}
+        >
+          {d.title}
+        </span>
+      </div>
+
       <div className="min-w-0">
         <GrowingField
           id={`brief-${d.id}`}
           name={`brief-${d.id}`}
           value={value}
-          placeholder="To be confirmed"
-          onChange={setDraft}
-          onCommit={() => {
-            if (draft !== null && draft.trim() !== saved) onEdit(d, draft.trim());
-            setDraft(null);
+          aria-label={d.title}
+          onChange={(v) => onChangeDraft(d.id, v)}
+          onCommit={() => onCommit(d)}
+          placeholder={placeholder}
+          className="min-w-0 rounded-[4px] bg-transparent px-1 py-0.5 text-[14.5px] transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] placeholder:italic placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+          style={{
+            color: isOpen && !value ? "var(--doc-text-dim)" : "var(--doc-text-soft)",
           }}
-          className="min-h-8 rounded-md px-1 py-0.5 text-body focus:bg-[var(--doc-focus-bg)] placeholder:text-[var(--doc-text-dim)] placeholder:italic placeholder:opacity-100"
-          style={{ color: "var(--doc-text)" }}
         />
-        <p className="px-1 text-[0.875rem] leading-normal" style={{ color: "var(--doc-text-dim)" }}>
-          {conflict ? (
+
+        {/* Quiet inline evidence & attribution right under the value */}
+        <div
+          className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-1 text-[11.5px]"
+          style={{ color: "var(--doc-text-dim)" }}
+        >
+          {isConflict && d.conflict && (
             <span style={{ color: "var(--doc-danger)" }}>
-              Two answers: &ldquo;{conflict.findingA.quote}&rdquo; and &ldquo;
-              {conflict.findingB.quote}&rdquo;
-            </span>
-          ) : confirmed ? (
-            <>
-              <span
-                className="font-medium"
-                style={{
-                  color:
-                    d.sourceBadge === "Edited by you" || d.sourceBadge === "Added by you"
-                      ? "var(--doc-accent)"
-                      : "var(--doc-ok)",
-                }}
-              >
-                {d.sourceBadge}
-              </span>
-              {d.quotes.length > 0 && (
-                <>
-                  {d.sourceBadge === "Quoted from the request" ? ": " : ". The client wrote "}
-                  {d.quotes.map((q) => `“${q}”`).join(", ")}
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="font-medium" style={{ color: "var(--doc-warn)" }}>
-                Needs an answer.
-              </span>{" "}
-              {d.quotes.length > 0
-                ? `The client only said ${d.quotes.map((q) => `“${q}”`).join(", ")}`
-                : "Not mentioned"}
-            </>
-          )}
-          {d.alsoUnclear.length > 0 && (
-            <span className="block" style={{ color: "var(--doc-warn)" }}>
-              Mentioned, but not settled: {d.alsoUnclear.map((q) => `“${q}”`).join(", ")}
+              Conflict — both quotes kept: &ldquo;{d.conflict.findingA.quote}&rdquo; (L{d.conflict.findingA.line}) vs &ldquo;{d.conflict.findingB.quote}&rdquo; (L{d.conflict.findingB.line})
             </span>
           )}
-        </p>
+          {!isConflict && d.quotes.length > 0 && (
+            <span>Source: {d.quotes.map((q) => `“${q}”`).join(", ")}</span>
+          )}
+          {d.sourceBadge && !isOpen && (
+            <span
+              className="font-medium"
+              style={{
+                color:
+                  d.sourceBadge === "Edited by you" ||
+                  d.sourceBadge === "Added by you"
+                    ? "var(--doc-accent)"
+                    : "var(--doc-ok)",
+              }}
+            >
+              {d.sourceBadge}
+            </span>
+          )}
+          {!isConflict && d.status === "unclear" && !d.originalQuote && (
+            <span style={{ color: "var(--doc-warn)" }}>Needs clarification</span>
+          )}
+          {d.status === "missing" && !d.editedText && (
+            <span>Not mentioned in request</span>
+          )}
+          {!isConflict && !isOpen && d.alsoUnclear.length > 0 && (
+            <span style={{ color: "var(--doc-warn)" }}>
+              Also mentioned, not settled: {d.alsoUnclear.map((q) => `“${q}”`).join(", ")}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -230,23 +274,44 @@ function BriefFieldRow({
 export function BriefView({
   project,
   derived,
-  actions,
+  onRenameProject,
+  onUpdateMeta,
+  onUpdateBriefSummary,
+  onAddBriefSection,
+  onUpdateBriefSection,
+  onDeleteBriefSection,
+  onEditBriefLine,
+  onToggleChecklist,
+  onAddChecklistItem,
   onExportJson,
   onOpenAsk,
-  say,
+  onToast,
 }: {
   project: Project;
   derived: DerivedProject;
-  actions: ProjectActions;
+  onRenameProject: (title: string) => void;
+  onUpdateMeta: (patch: { clientName?: string; preparedBy?: string }) => void;
+  onUpdateBriefSummary: (html: string) => void;
+  onAddBriefSection: (heading: string, body: string) => string;
+  onUpdateBriefSection: (
+    id: string,
+    patch: Partial<Pick<BriefSection, "heading" | "body">>
+  ) => void;
+  onDeleteBriefSection: (id: string) => void;
+  onEditBriefLine: (decisionId: string, text: string) => void;
+  onToggleChecklist: (itemId: string, checked: boolean) => void;
+  onAddChecklistItem: (label: string) => void;
   onExportJson: () => void;
   onOpenAsk: () => void;
-  say: (text: string, undo?: () => void) => void;
+  onToast: (msg: string) => void;
 }) {
   const [surface, setSurface] = useState<"paper" | "dark">("paper");
-  const [title, setTitle] = useState(project.title);
+  const [editingTitle, setEditingTitle] = useState(project.title);
   const [clientName, setClientName] = useState(project.clientName ?? "");
   const [preparedBy, setPreparedBy] = useState(project.preparedBy ?? "");
+  const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
   const [newCheckItem, setNewCheckItem] = useState("");
+  const [copied, setCopied] = useState(false);
   const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
 
   const customSections: BriefSection[] = useMemo(
@@ -264,22 +329,34 @@ export function BriefView({
       .map((id) => byId.get(id))
       .filter((d): d is DecisionView => Boolean(d) && d!.status !== "ruled_out");
 
-  const [overview, scope, , logistics, acceptance] = BRIEF_SECTIONS.map((x) => [...x.ids]);
-  const overviewRows = pickRows(overview);
-  const scopeRows = pickRows(scope);
-  const logisticsRows = pickRows(logistics);
-  const acceptanceRows = pickRows(acceptance);
+  // Authentic tech-freelancer brief grouping (researched SOW structure)
+  const overviewRows = pickRows(["goal_audience", "look_and_feel"]);
+  const scopeRows = pickRows([
+    "deliverable",
+    "pages",
+    "features",
+    "booking_mode",
+    "shop_payment_delivery",
+  ]);
+  const logisticsRows = pickRows([
+    "deadline",
+    "budget",
+    "content_owner",
+    "hosting_accounts",
+    "approver",
+    "post_launch_support",
+  ]);
+  const acceptanceRows = pickRows(["definition_of_done"]);
   const customDecisionRows = derived.decisions.filter(
     (d) => d.isCustom && d.status !== "ruled_out"
   );
 
-  const openCount = derived.openQuestions.length;
-  const blockers = derived.readinessBlockers.length;
+  const askQuestionCount = derived.topQuestions.length;
   const formattedDate = useMemo(
     () =>
-      new Date(project.createdAt).toLocaleDateString("en-GB", {
+      new Date(project.createdAt).toLocaleDateString(undefined, {
         day: "numeric",
-        month: "long",
+        month: "short",
         year: "numeric",
       }),
     [project.createdAt]
@@ -289,113 +366,199 @@ export function BriefView({
     document.execCommand(cmd, false);
   }
 
-  function editRow(d: DecisionView, text: string) {
-    actions.editLine(d.id, text);
-    if (text) say("Saved in the brief");
+  function handleChangeDraft(id: string, val: string) {
+    setInlineDrafts((prev) => ({ ...prev, [id]: val }));
   }
 
-  const row = (d: DecisionView, i: number) => (
-    <BriefFieldRow key={d.id} d={d} isFirst={i === 0} onEdit={editRow} />
-  );
+  function handleCommitDraft(d: DecisionView) {
+    const raw = inlineDrafts[d.id];
+    if (raw === undefined) return;
+    const trimmed = raw.trim();
+    const current = d.status === "confirmed" || d.editedText ? d.briefLine : "";
+    if (trimmed !== current) {
+      // An emptied line goes back to being open.
+      onEditBriefLine(d.id, trimmed);
+      onToast(trimmed ? "Updated — marked Edited by you" : "Cleared — open again");
+    }
+    setInlineDrafts((prev) => {
+      const next = { ...prev };
+      delete next[d.id];
+      return next;
+    });
+  }
 
-  function briefText(): string {
-    return formatBriefMarkdown(
+  async function handleCopyBrief() {
+    const summaryPlain = htmlToMarkdown(project.briefSummary ?? "").trim();
+    const md = formatBriefMarkdown(
       {
         ...project,
-        briefSummary: htmlToMarkdown(project.briefSummary ?? ""),
-        briefSections: customSections.map((s) => ({ ...s, body: htmlToMarkdown(s.body) })),
+        clientName: clientName.trim() || undefined,
+        preparedBy: preparedBy.trim() || undefined,
+        briefSummary: summaryPlain || undefined,
+        briefSections: customSections.map((s) => ({
+          ...s,
+          body: htmlToMarkdown(s.body).trim(),
+        })),
       },
       derived
     );
+    try {
+      await navigator.clipboard.writeText(md);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = md;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    setCopied(true);
+    onToast("Brief copied as Markdown");
+    setTimeout(() => setCopied(false), 1800);
   }
 
   function handleAddSection() {
-    setFocusSectionId(actions.addSection());
+    const newId = onAddBriefSection("", "");
+    setFocusSectionId(newId);
+    onToast("Blank section added");
   }
 
   function handleAddCheck(e: React.FormEvent) {
     e.preventDefault();
     if (!newCheckItem.trim()) return;
-    actions.addTask(newCheckItem.trim());
+    onAddChecklistItem(newCheckItem.trim());
     setNewCheckItem("");
   }
 
   return (
-    <div className="flex flex-col">
+    <div className="flex min-h-[calc(100vh-52px)] flex-col bg-[#070709]">
       <h1 className="sr-only">The brief</h1>
-      <div className="br-no-print border-b border-line bg-panel md:sticky md:top-[3.8125rem] md:z-30">
-        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
-          <div className="flex flex-wrap items-center gap-1">
-            <button type="button" onClick={handleAddSection} className="btn btn-quiet">
-              <Plus size={19} aria-hidden="true" />
-              Add section
-            </button>
-            <div role="group" aria-label="Text format" className="hidden sm:flex">
-              {(
-                [
-                  ["bold", "Bold", Bold],
-                  ["italic", "Italic", Italic],
-                  ["insertUnorderedList", "Bullet list", List],
-                ] as const
-              ).map(([command, label, Icon]) => (
-                <button
-                  key={command}
-                  type="button"
-                  aria-label={label}
-                  title={`${label} (select text in a section first)`}
-                  // Keeps the selection in the text while the button is pressed.
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => execFormat(command)}
-                  className="btn btn-quiet w-11 px-0"
-                >
-                  <Icon size={18} aria-hidden="true" />
-                </button>
-              ))}
-            </div>
+      {/* Calm, spacious action bar with BIG, obvious buttons for first-time judges */}
+      <div className="br-no-print z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm md:sticky md:top-[52px]">
+        <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          {/* Left: simple insert + minimal text formatting + Paper/Dark */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setSurface((x) => (x === "paper" ? "dark" : "paper"))}
-              className="btn btn-quiet"
+              onClick={handleAddSection}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-medium text-[var(--text)]"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2} />
+              Add section
+            </button>
+
+            <div
+              role="group"
+              aria-label="Text format"
+              className="hidden items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5 sm:inline-flex"
+            >
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("bold");
+                }}
+                title="Bold selected text"
+                aria-label="Bold"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              >
+                <Bold className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("italic");
+                }}
+                title="Italic selected text"
+                aria-label="Italic"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              >
+                <Italic className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  execFormat("insertUnorderedList");
+                }}
+                title="Bullet list"
+                aria-label="Bullet list"
+                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
+              >
+                <List className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSurface((s) => (s === "paper" ? "dark" : "paper"))}
+              aria-label={`Switch to ${surface === "paper" ? "dark" : "paper"} page`}
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-sec)]"
             >
               {surface === "paper" ? (
-                <Moon size={18} aria-hidden="true" />
+                <>
+                  <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Dark page</span>
+                </>
               ) : (
-                <Sun size={18} aria-hidden="true" />
+                <>
+                  <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Paper page</span>
+                </>
               )}
-              {surface === "paper" ? "Dark page" : "Light page"}
             </button>
           </div>
+
+          {/* Right: BIG, unmistakable primary actions */}
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={onExportJson} className="btn btn-quiet">
-              <Download size={18} aria-hidden="true" />
-              Save as file
+            {askQuestionCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenAsk}
+                className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--accent-light)]"
+              >
+                <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+                Ask Client ({askQuestionCount})
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onExportJson}
+              aria-label="Export"
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13px] font-medium text-[var(--text-sec)]"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Export</span>
             </button>
-            <button type="button" onClick={() => window.print()} className="btn btn-second">
-              <Printer size={18} aria-hidden="true" />
-              Print or PDF
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13.5px] font-medium text-[var(--text)]"
+            >
+              <Printer className="h-4 w-4" strokeWidth={1.75} />
+              Print / PDF
             </button>
-            <CopyButton label="Copy the brief" getText={briefText} className="btn btn-main min-h-11.5" />
+
+            <button
+              type="button"
+              onClick={handleCopyBrief}
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2 text-[13.5px] font-semibold text-[#08080a]"
+            >
+              {copied ? (
+                <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
+              ) : (
+                <Copy className="h-4 w-4" strokeWidth={2} />
+              )}
+              {copied ? "Copied!" : "Copy Brief"}
+            </button>
           </div>
         </div>
       </div>
 
-      {openCount > 0 && (
-        <div className="br-no-print bg-ask-bg">
-          <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 sm:px-6">
-            <p>
-              {openCount} {openCount === 1 ? "line is" : "lines are"} still open
-              {blockers > 0 && <>, and you need {blockers} of them before you quote</>}. Type the
-              answer into the brief, or ask your client.
-            </p>
-            <button type="button" onClick={onOpenAsk} className="btn btn-second">
-              <MessageSquare size={18} aria-hidden="true" />
-              Ask the client
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* The printable brief */}
+      {/* Centered Floating Printable Brief */}
       <div className="br-studio-canvas flex flex-1 justify-center px-3 py-7 sm:px-6 sm:py-10">
         <article
           className={`br-doc-sheet br-print-sheet w-full max-w-[820px] ${
@@ -407,9 +570,9 @@ export function BriefView({
             className="pb-6"
             style={{ borderBottom: "1px solid var(--doc-border-strong)" }}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[0.875rem]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
               <span
-                className="font-semibold"
+                className="font-semibold tracking-[0.06em] uppercase"
                 style={{ color: "var(--doc-text-dim)" }}
               >
                 Project Brief &amp; Scope
@@ -434,24 +597,25 @@ export function BriefView({
             </div>
 
             <GrowingField
-              value={title}
-              aria-label="Title of the brief"
+              value={editingTitle}
+              aria-label="Project brief title"
               name="brief-title"
-              onChange={setTitle}
+              onChange={setEditingTitle}
               onCommit={() => {
-                const t = title.trim();
-                if (t && t !== project.title) actions.updateDetails({ title: t });
-                else setTitle(project.title);
+                const t = editingTitle.trim();
+                if (t && t !== project.title) onRenameProject(t);
+                else setEditingTitle(project.title);
               }}
-              className="mt-4 rounded-md px-1 py-0.5 font-display text-[1.75rem] leading-[1.2] font-semibold tracking-[-0.02em] focus:bg-[var(--doc-focus-bg)] sm:text-[2.25rem]"
+              className="mt-4 rounded-[6px] px-1 py-0.5 text-[26px] leading-[1.2] font-semibold tracking-[-0.03em] transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] sm:text-[34px]"
               style={{ color: "var(--doc-text)" }}
             />
 
-            <div className="mt-5 grid grid-cols-1 gap-3 text-note sm:grid-cols-3">
+            {/* Authentic freelance brief metadata row */}
+            <div className="mt-5 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-3">
               <div>
                 <label
                   htmlFor="brief-client"
-                  className="block text-[0.875rem] font-medium"
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
                   style={{ color: "var(--doc-text-dim)" }}
                 >
                   Client
@@ -461,17 +625,19 @@ export function BriefView({
                   type="text"
                   value={clientName}
                   onChange={(e) => setClientName(e.target.value)}
-                  name="client-name"
-                  onBlur={() => actions.updateDetails({ clientName: clientName.trim() })}
+                  onBlur={() => onUpdateMeta({ clientName: clientName.trim() })}
                   placeholder="Client name"
-                  className="mt-0.5 min-h-10 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-body font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+                  className="br-no-print mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
                 />
+                <PrintedText className="mt-0.5 px-1 py-0.5 text-[13.5px] font-medium">
+                  {clientName.trim() || "To be confirmed"}
+                </PrintedText>
               </div>
               <div>
                 <label
                   htmlFor="brief-prepared-by"
-                  className="block text-[0.875rem] font-medium"
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
                   style={{ color: "var(--doc-text-dim)" }}
                 >
                   Prepared by
@@ -481,22 +647,24 @@ export function BriefView({
                   type="text"
                   value={preparedBy}
                   onChange={(e) => setPreparedBy(e.target.value)}
-                  name="prepared-by"
-                  onBlur={() => actions.updateDetails({ preparedBy: preparedBy.trim() })}
+                  onBlur={() => onUpdateMeta({ preparedBy: preparedBy.trim() })}
                   placeholder="Your name or studio"
-                  className="mt-0.5 min-h-10 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-body font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+                  className="br-no-print mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
                 />
+                <PrintedText className="mt-0.5 px-1 py-0.5 text-[13.5px] font-medium">
+                  {preparedBy.trim() || "To be confirmed"}
+                </PrintedText>
               </div>
               <div>
                 <span
-                  className="block text-[0.875rem] font-medium"
+                  className="block text-[11px] font-medium uppercase tracking-[0.04em]"
                   style={{ color: "var(--doc-text-dim)" }}
                 >
                   Date
                 </span>
                 <p
-                  className="mt-0.5 px-1 py-0.5 text-body font-medium tabular-nums"
+                  className="mt-0.5 px-1 py-0.5 text-[13.5px] font-medium tabular-nums"
                   style={{ color: "var(--doc-text)" }}
                 >
                   {formattedDate}
@@ -508,17 +676,17 @@ export function BriefView({
           {/* 1. Overview & Goals */}
           <section className="mt-8">
             <h2
-              className="text-lead font-semibold"
-              style={{ color: "var(--doc-text)" }}
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
             >
               1. Overview &amp; Goals
             </h2>
             <RichEditable
               html={project.briefSummary ?? ""}
-              placeholder="Add a short summary in your own words"
               label="Project summary"
-              onSave={(briefSummary) => actions.updateDetails({ briefSummary })}
-              className="mt-2.5 min-h-[42px] rounded-[6px] px-2 py-1.5 text-body leading-relaxed transition-colors duration-150 focus:bg-[var(--doc-focus-bg)]"
+              placeholder="Write a 2-sentence project summary (click anywhere here and type)…"
+              onSave={onUpdateBriefSummary}
+              className="mt-2.5 min-h-[42px] rounded-[6px] px-2 py-1.5 text-[14.5px] leading-relaxed transition-colors duration-150 focus:bg-[var(--doc-focus-bg)]"
               style={{ color: "var(--doc-text-soft)" }}
             />
             {overviewRows.length > 0 && (
@@ -526,7 +694,16 @@ export function BriefView({
                 className="mt-2 rounded-[8px]"
                 style={{ borderTop: "1px solid var(--doc-border)" }}
               >
-                {overviewRows.map(row)}
+                {overviewRows.map((d, i) => (
+                  <BriefFieldRow
+                    key={d.id}
+                    d={d}
+                    draftValue={inlineDrafts[d.id]}
+                    isFirst={i === 0}
+                    onChangeDraft={handleChangeDraft}
+                    onCommit={handleCommitDraft}
+                  />
+                ))}
               </div>
             )}
             {(derived.visualTraits.liked.length > 0 ||
@@ -536,10 +713,10 @@ export function BriefView({
                   className="rounded-[7px] p-3"
                   style={{ backgroundColor: "var(--doc-ok-bg)" }}
                 >
-                  <p className="text-[0.875rem] font-semibold" style={{ color: "var(--doc-ok)" }}>
+                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-ok)" }}>
                     Visual traits to keep
                   </p>
-                  <p className="mt-1 text-note" style={{ color: "var(--doc-text-soft)" }}>
+                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
                     {derived.visualTraits.liked.length > 0
                       ? derived.visualTraits.liked.map((t) => t.label).join(", ")
                       : "None marked"}
@@ -549,10 +726,10 @@ export function BriefView({
                   className="rounded-[7px] p-3"
                   style={{ backgroundColor: "var(--doc-danger-bg)" }}
                 >
-                  <p className="text-[0.875rem] font-semibold" style={{ color: "var(--doc-danger)" }}>
+                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-danger)" }}>
                     Visual traits to avoid
                   </p>
-                  <p className="mt-1 text-note" style={{ color: "var(--doc-text-soft)" }}>
+                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
                     {derived.visualTraits.disliked.length > 0
                       ? derived.visualTraits.disliked.map((t) => t.label).join(", ")
                       : "None marked"}
@@ -565,34 +742,43 @@ export function BriefView({
           {/* 2. Scope of Work */}
           <section className="mt-9">
             <h2
-              className="text-lead font-semibold"
-              style={{ color: "var(--doc-text)" }}
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
             >
               2. Scope of Work
             </h2>
             <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
-              {[...scopeRows, ...customDecisionRows].map(row)}
+              {[...scopeRows, ...customDecisionRows].map((d, i) => (
+                <BriefFieldRow
+                  key={d.id}
+                  d={d}
+                  draftValue={inlineDrafts[d.id]}
+                  isFirst={i === 0}
+                  onChangeDraft={handleChangeDraft}
+                  onCommit={handleCommitDraft}
+                />
+              ))}
             </div>
           </section>
 
-          {/* 3. Out of Scope: only what was turned down or ruled out */}
+          {/* 3. Out of Scope (Exclusions) — ONLY explicitly ruled-out items */}
           <section className="mt-9">
             <h2
-              className="text-lead font-semibold"
-              style={{ color: "var(--doc-text)" }}
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
             >
               3. Out of Scope (Exclusions)
             </h2>
             {derived.exclusions.length === 0 ? (
               <p
-                className="mt-2 px-2 text-body italic"
+                className="mt-2 px-2 text-[13.5px] italic"
                 style={{ color: "var(--doc-text-dim)" }}
               >
-                Nothing has been ruled out yet.
+                Nothing explicitly ruled out yet. Unmentioned items stay To be confirmed until agreed.
               </p>
             ) : (
               <ul
-                className="mt-2 space-y-2 rounded-[8px] px-3.5 py-3 text-body"
+                className="mt-2 space-y-2 rounded-[8px] px-3.5 py-3 text-[14px]"
                 style={{ backgroundColor: "var(--doc-surface)", color: "var(--doc-text-soft)" }}
               >
                 {derived.exclusions.map((ex, i) => (
@@ -600,12 +786,12 @@ export function BriefView({
                     <span className="font-medium" style={{ color: "var(--doc-text)" }}>
                       {ex.title}:
                     </span>{" "}
-                    {ex.quote ? (
+                    {ex.line > 0 && !ex.byYou ? (
                       <>
-                        {ex.byYou ? ex.quote : <>&ldquo;{ex.quote}&rdquo;</>} is not included
+                        excluded based on &ldquo;{ex.quote}&rdquo; (line {ex.line})
                       </>
                     ) : (
-                      "not included"
+                      `excluded by you${ex.quote ? `: ${ex.quote}` : ""}`
                     )}
                   </li>
                 ))}
@@ -616,13 +802,22 @@ export function BriefView({
           {/* 4. Timeline, Budget & Client Responsibilities */}
           <section className="mt-9">
             <h2
-              className="text-lead font-semibold"
-              style={{ color: "var(--doc-text)" }}
+              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+              style={{ color: "var(--doc-text-dim)" }}
             >
               4. Timeline, Budget &amp; Responsibilities
             </h2>
             <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
-              {logisticsRows.map(row)}
+              {logisticsRows.map((d, i) => (
+                <BriefFieldRow
+                  key={d.id}
+                  d={d}
+                  draftValue={inlineDrafts[d.id]}
+                  isFirst={i === 0}
+                  onChangeDraft={handleChangeDraft}
+                  onCommit={handleCommitDraft}
+                />
+              ))}
             </div>
           </section>
 
@@ -630,13 +825,22 @@ export function BriefView({
           {acceptanceRows.length > 0 && (
             <section className="mt-9">
               <h2
-                className="text-lead font-semibold"
-                style={{ color: "var(--doc-text)" }}
+                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
               >
                 5. Acceptance Criteria (Definition of Done)
               </h2>
               <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
-                {acceptanceRows.map(row)}
+                {acceptanceRows.map((d, i) => (
+                  <BriefFieldRow
+                    key={d.id}
+                    d={d}
+                    draftValue={inlineDrafts[d.id]}
+                    isFirst={i === 0}
+                    onChangeDraft={handleChangeDraft}
+                    onCommit={handleCommitDraft}
+                  />
+                ))}
               </div>
             </section>
           )}
@@ -645,13 +849,13 @@ export function BriefView({
           <section className="mt-9">
             <div className="flex items-center justify-between gap-2">
               <h2
-                className="text-lead font-semibold"
-                style={{ color: "var(--doc-text)" }}
+                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
               >
                 6. Deliverables Checklist
               </h2>
               <span
-                className="text-[0.875rem] tabular-nums"
+                className="font-mono text-[11.5px] tabular-nums"
                 style={{ color: "var(--doc-text-dim)" }}
               >
                 {derived.checklist.filter((c) => c.checked).length}/{derived.checklist.length} done
@@ -674,16 +878,15 @@ export function BriefView({
                     type="checkbox"
                     id={`doc-chk-${item.id}`}
                     checked={item.checked}
-                    name={`doc-chk-${item.id}`}
-                    onChange={(e) => actions.tick(item.id, e.target.checked)}
-                    className="check mt-0.5 h-5 w-5 accent-[#1f8a5b]"
+                    onChange={(e) => onToggleChecklist(item.id, e.target.checked)}
+                    className="mt-1 h-4 w-4 shrink-0 rounded accent-[#c6a664]"
                   />
                   <label
                     htmlFor={`doc-chk-${item.id}`}
-                    className={`min-w-0 flex-1 cursor-pointer text-body leading-snug ${
-                      item.checked ? "line-through" : ""
+                    className={`min-w-0 flex-1 cursor-pointer text-[14px] leading-snug ${
+                      item.checked ? "line-through opacity-75" : ""
                     }`}
-                    style={{ color: item.checked ? "var(--doc-text-dim)" : "var(--doc-text)" }}
+                    style={{ color: "var(--doc-text-soft)" }}
                   >
                     {item.label}
                   </label>
@@ -701,23 +904,16 @@ export function BriefView({
                 type="text"
                 value={newCheckItem}
                 onChange={(e) => setNewCheckItem(e.target.value)}
-                placeholder="Add something to deliver"
-                aria-label="Add something to deliver"
+                aria-label="Add deliverable"
                 name="new-task"
-                className="min-h-10 min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+                placeholder="Add deliverable and press Enter…"
+                className="min-w-0 flex-1 bg-transparent py-0.5 text-[13.5px] outline-none placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                 style={{ color: "var(--doc-text)" }}
               />
-              <button
-                type="submit"
-                disabled={!newCheckItem.trim()}
-                className="min-h-10 rounded-md px-3 text-note font-semibold disabled:opacity-60"
-                style={{ color: "var(--doc-text)" }}
-              >
-                Add
-              </button>
             </form>
           </section>
 
+          {/* User-added custom sections — blank "New section" placeholder! */}
           {customSections.map((sec) => (
             <section
               key={sec.id}
@@ -728,74 +924,123 @@ export function BriefView({
                 <input
                   type="text"
                   defaultValue={sec.heading}
-                  placeholder="Section heading"
+                  placeholder="New section"
                   aria-label="Section heading"
                   autoFocus={focusSectionId === sec.id}
                   onFocus={() => {
                     if (focusSectionId === sec.id) setFocusSectionId(null);
                   }}
-                  name={`section-${sec.id}`}
                   onBlur={(e) =>
-                    actions.updateSection(sec.id, { heading: e.target.value.trim() })
+                    onUpdateBriefSection(sec.id, {
+                      heading: e.target.value.trim(),
+                    })
                   }
-                  className="min-h-11 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-lead font-semibold outline-none focus:bg-[var(--doc-focus-bg)] placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+                  className="w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13px] font-semibold tracking-[0.04em] uppercase outline-none focus:bg-[var(--doc-focus-bg)] placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
                 />
                 <button
                   type="button"
-                  onClick={() => say("Section deleted", actions.deleteSection(sec.id))}
+                  onClick={() => onDeleteBriefSection(sec.id)}
                   aria-label="Delete section"
-                  className="br-no-print grid h-11 w-11 shrink-0 place-items-center rounded-md"
+                  className="br-no-print rounded-[6px] p-1.5 opacity-80 transition-opacity hover:opacity-100"
                   style={{ color: "var(--doc-danger)" }}
                 >
-                  <Trash2 size={18} aria-hidden="true" />
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </button>
               </div>
               <RichEditable
                 html={sec.body}
-                placeholder="Write the details here"
                 label={sec.heading || "New section"}
-                onSave={(body) => actions.updateSection(sec.id, { body })}
-                className="mt-2 min-h-[42px] rounded-[6px] px-2 py-1.5 text-body leading-relaxed focus:bg-[var(--doc-focus-bg)]"
+                placeholder="Write details here… (select text to bold, italicize, or bullet)"
+                onSave={(body) => onUpdateBriefSection(sec.id, { body })}
+                className="mt-2 min-h-[42px] rounded-[6px] px-2 py-1.5 text-[14.5px] leading-relaxed focus:bg-[var(--doc-focus-bg)]"
                 style={{ color: "var(--doc-text-soft)" }}
               />
             </section>
           ))}
 
-          {/* The line stays empty until someone signs; the name goes below it. */}
+          {/* Client & Freelancer Sign-Off Block (authentic closing for printable PDF) */}
           <footer
-            className="br-keep-together mt-12 grid grid-cols-1 gap-10 pt-7 sm:grid-cols-2"
+            className="mt-12 grid grid-cols-1 gap-8 pt-7 sm:grid-cols-2"
             style={{ borderTop: "1px solid var(--doc-border-strong)" }}
           >
-            {[
-              { role: "Client", name: clientName.trim() },
-              { role: "Freelancer", name: preparedBy.trim() },
-            ].map(({ role, name }) => (
-              <div key={role} className="text-note" style={{ color: "var(--doc-text-dim)" }}>
-                <p className="font-semibold" style={{ color: "var(--doc-text)" }}>
-                  Agreed by the {role.toLowerCase()}
-                </p>
-                <div className="mt-12" style={{ borderTop: "1px solid var(--doc-text-dim)" }} />
-                <p className="mt-1.5">Signature{name && ` of ${name}`}</p>
-                <p className="mt-3">Date: ____________________</p>
+            <div>
+              <p
+                className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Client Approval
+              </p>
+              <div
+                className="mt-7 pb-1.5 text-[12px]"
+                style={{
+                  borderBottom: "1px solid var(--doc-border-strong)",
+                  color: "var(--doc-text-dim)",
+                }}
+              >
+                {clientName || "Signature / Name"}
               </div>
-            ))}
+              <p className="mt-1 text-[11px]" style={{ color: "var(--doc-text-dim)" }}>
+                Date: ________________
+              </p>
+            </div>
+            <div>
+              <p
+                className="text-[11px] font-semibold tracking-[0.05em] uppercase"
+                style={{ color: "var(--doc-text-dim)" }}
+              >
+                Freelancer Approval
+              </p>
+              <div
+                className="mt-7 pb-1.5 text-[12px]"
+                style={{
+                  borderBottom: "1px solid var(--doc-border-strong)",
+                  color: "var(--doc-text-dim)",
+                }}
+              >
+                {preparedBy || "Signature / Name"}
+              </div>
+              <p className="mt-1 text-[11px]" style={{ color: "var(--doc-text-dim)" }}>
+                Date: ________________
+              </p>
+            </div>
           </footer>
         </article>
       </div>
 
-      <div className="br-no-print border-t border-line">
-        <div className="mx-auto flex max-w-[51rem] flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6">
-          <button type="button" onClick={onOpenAsk} className="btn btn-quiet -ml-3">
-            <ArrowLeft size={18} aria-hidden="true" />
-            Back to the questions
+      {/* Bottom big-button navigation bar for first-time clarity */}
+      <div className="br-no-print border-t border-[var(--border)] bg-[var(--bg-rail)]">
+        <div className="mx-auto flex max-w-[820px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          <button
+            type="button"
+            onClick={onOpenAsk}
+            className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
+          >
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+            Back to Ask client
           </button>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => window.print()} className="btn btn-second min-h-13">
-              <Printer size={19} aria-hidden="true" />
-              Print or PDF
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-[13.5px] font-medium text-[var(--text)]"
+            >
+              <Printer className="h-4 w-4" strokeWidth={1.75} />
+              Print / Save PDF
             </button>
-            <CopyButton label="Copy the brief" getText={briefText} />
+            <button
+              type="button"
+              onClick={handleCopyBrief}
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a]"
+            >
+              {copied ? (
+                <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
+              ) : (
+                <Copy className="h-4 w-4" strokeWidth={2} />
+              )}
+              {copied ? "Copied!" : "Copy Brief"}
+            </button>
           </div>
         </div>
       </div>

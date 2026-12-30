@@ -11,7 +11,7 @@ import { AskClientView } from "./AskClientView";
 import { BriefView } from "./BriefView";
 import { CheckScreen } from "./CheckScreen";
 import { StartScreen } from "./StartScreen";
-import { useProjectActions } from "./useProjectActions";
+import { ProjectActions, useProjectActions } from "./useProjectActions";
 
 const MAX_FILE_BYTES = 5_000_000;
 
@@ -74,7 +74,7 @@ interface Toast {
 }
 
 export function BriefReadyApp() {
-  const { ready, store, damagedRaw, saveFailed } = useSyncExternalStore(
+  const { store, damagedRaw, saveFailed } = useSyncExternalStore(
     workspace.subscribe,
     workspace.getSnapshot,
     workspace.getServerSnapshot
@@ -93,9 +93,15 @@ export function BriefReadyApp() {
     setToast({ text, undo });
     setToastOpen(true);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setToastOpen(false), undo ? 8000 : 2600);
+    timer.current = setTimeout(() => setToastOpen(false), undo ? 6000 : 2600);
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
+
+  /** Moving on by hand also puts away the last notice. */
+  const go = useCallback((to: Step) => {
+    setToastOpen(false);
+    goTo(to);
+  }, []);
 
   async function openFile(file: File) {
     if (file.size > MAX_FILE_BYTES) {
@@ -142,12 +148,12 @@ export function BriefReadyApp() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col overflow-x-clip">
       <AppHeader
         step={step}
         project={project}
         projects={store.projects}
-        onGo={goTo}
+        onGo={go}
         onNew={() => {
           goTo("start");
           requestAnimationFrame(() => document.getElementById("client-message")?.focus());
@@ -193,21 +199,22 @@ export function BriefReadyApp() {
             onDismissDamaged={workspace.dismissDamaged}
           />
         ) : (
-          <OpenProject key={project.id} step={step} project={project} derived={derived} say={say} />
+          <OpenProject
+            key={project.id}
+            step={step}
+            project={project}
+            derived={derived}
+            say={say}
+            onGo={go}
+          />
         )}
       </main>
 
-      <footer className="br-no-print border-t border-line">
-        <p className="mx-auto max-w-[1200px] px-4 py-5 text-note text-dim sm:px-6">
-          {ready ? "BriefReady never decides for you. It only marks what the client wrote." : "BriefReady"}{" "}
-          Made by team arewe.
-        </p>
-      </footer>
 
       <div
         role="status"
         data-open={toastOpen}
-        className="toast br-no-print fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl bg-paper px-4 py-2.5 font-medium text-paper-ink shadow-xl"
+        className="toast br-no-print fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg bg-paper px-4 py-2.5 font-medium text-ink shadow-xl"
       >
         <span className="min-w-0 break-words">{toast?.text}</span>
         {toast?.undo && toastOpen && (
@@ -227,18 +234,67 @@ export function BriefReadyApp() {
   );
 }
 
+const STEP_ORDER: Step[] = ["start", "check", "ask", "brief"];
+
 function OpenProject({
   step,
   project,
   derived,
   say,
+  onGo,
 }: {
   step: Step;
   project: Project;
   derived: DerivedProject;
   say: (text: string, undo?: () => void) => void;
+  onGo: (step: Step) => void;
 }) {
   const actions = useProjectActions(project.id);
+  const [shown, setShown] = useState({ step, forward: true, first: true });
+  if (shown.step !== step) {
+    setShown({
+      step,
+      forward: STEP_ORDER.indexOf(step) > STEP_ORDER.indexOf(shown.step),
+      first: false,
+    });
+  }
+  const pageRef = useRef<HTMLDivElement>(null);
+  // Keyboard and screen-reader users start each step at its heading.
+  useEffect(() => {
+    const heading = pageRef.current?.querySelector<HTMLElement>("h1");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, [step]);
+  return (
+    <div key={step} ref={pageRef} className={shown.first ? "enter" : shown.forward ? "enter-next" : "enter-back"}>
+      <StepPage
+        step={step}
+        project={project}
+        derived={derived}
+        actions={actions}
+        say={say}
+        onGo={onGo}
+      />
+    </div>
+  );
+}
+
+function StepPage({
+  step,
+  project,
+  derived,
+  actions,
+  say,
+  onGo,
+}: {
+  step: Step;
+  project: Project;
+  derived: DerivedProject;
+  actions: ProjectActions;
+  say: (text: string, undo?: () => void) => void;
+  onGo: (step: Step) => void;
+}) {
   if (step === "check") {
     return (
       <CheckScreen
@@ -246,8 +302,9 @@ function OpenProject({
         derived={derived}
         actions={actions}
         startInList={project.messages.every((m) => m.analyzedMode === "manual_fallback")}
-        onAsk={() => goTo("ask")}
-        onBrief={() => goTo("brief")}
+        onAsk={() => onGo("ask")}
+        onBrief={() => onGo("brief")}
+        say={say}
       />
     );
   }
@@ -256,10 +313,16 @@ function OpenProject({
       <AskClientView
         project={project}
         derived={derived}
-        actions={actions}
-        onCheck={() => goTo("check")}
-        onBrief={() => goTo("brief")}
-        say={say}
+        onBackToReview={() => onGo("check")}
+        onGoToBrief={() => onGo("brief")}
+        onAddFollowUp={actions.addReply}
+        onAnswer={(decision, text) => actions.setStatus(decision, "confirmed", text)}
+        onResolveConflict={actions.resolveConflict}
+        onCreateLink={actions.createLink}
+        onRevokeLink={actions.deleteLink}
+        onClientSubmitAnswers={actions.submitClientAnswers}
+        onMarkTrait={actions.markTrait}
+        onToast={say}
       />
     );
   }
@@ -267,13 +330,21 @@ function OpenProject({
     <BriefView
       project={project}
       derived={derived}
-      actions={actions}
+      onRenameProject={(title) => actions.updateDetails({ title })}
+      onUpdateMeta={actions.updateDetails}
+      onUpdateBriefSummary={(briefSummary) => actions.updateDetails({ briefSummary })}
+      onAddBriefSection={actions.addSection}
+      onUpdateBriefSection={actions.updateSection}
+      onDeleteBriefSection={(id) => say("Section deleted", actions.deleteSection(id))}
+      onEditBriefLine={actions.editLine}
+      onToggleChecklist={actions.tick}
+      onAddChecklistItem={actions.addTask}
       onExportJson={() => {
         saveFile(project);
         say("Project saved as a file");
       }}
-      onOpenAsk={() => goTo("ask")}
-      say={say}
+      onOpenAsk={() => onGo("ask")}
+      onToast={say}
     />
   );
 }

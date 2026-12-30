@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BriefReady app
 
-## Getting Started
+The browser app: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4.
 
-First, run the development server:
+## Commands
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+| Command | What it does |
+|---|---|
+| `npm ci` | Installs the exact versions in the lock file |
+| `npm run dev` | Runs the app at http://localhost:3000 |
+| `npm test` | Runs the unit tests |
+| `npm run typecheck` | Checks the types |
+| `npm run lint` | Checks the code style |
+| `npm run build` then `npm start` | Builds and runs the production version |
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## How it works
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. `src/lib/analyzer.ts` finds phrases in the client's message.
+2. `src/lib/rules.ts` checks each quote against the message and sorts it.
+3. `src/lib/derive.ts` works out everything on screen from the messages, the phrases and the choices made. It is one pure function, so the check, the questions and the brief cannot disagree.
+4. Choices are only ever added, never overwritten.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Work is saved in the browser's local storage (`src/lib/storage.ts`, `src/lib/workspace.ts`). There is no server yet, so a client link opens only in the browser that made it.
 
-## Learn More
+## Where the screens are
 
-To learn more about Next.js, take a look at the following resources:
+| Step | File in `src/components` |
+|---|---|
+| Paste | `StartScreen.tsx`, `LiveExample.tsx` |
+| Check | `CheckScreen.tsx`, `FullList.tsx` |
+| Ask | `AskClientView.tsx`, with its sorting rules in `src/lib/ask-plan.ts` |
+| Client's page | `ClientLinkPage.tsx`, `VisualSketchCard.tsx` |
+| Brief | `BriefView.tsx` |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Colours, type sizes and buttons are set in `src/app/globals.css`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Read `AGENTS.md` before changing Next.js code.

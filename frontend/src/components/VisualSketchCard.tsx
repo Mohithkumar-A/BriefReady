@@ -21,7 +21,7 @@ function SketchWireframe({ variant }: { variant: LayoutSketch["variant"] }) {
         {/* Calm text-led hero */}
         <rect x="64" y="42" width="152" height="11" rx="3" fill="#1e2528" opacity="0.88" />
         <rect x="86" y="59" width="108" height="6" rx="2" fill="#59656a" opacity="0.55" />
-        <rect x="114" y="74" width="52" height="16" rx="4" fill="#1f8a5b" opacity="0.9" />
+        <rect x="114" y="74" width="52" height="16" rx="4" fill="#b0904a" opacity="0.9" />
         {/* Single reading column + framed image below */}
         <rect x="52" y="108" width="176" height="36" rx="4" fill="#e4ded0" stroke="#c9c1ae" />
         <line x1="68" y1="120" x2="152" y2="120" stroke="#59656a" strokeOpacity="0.45" strokeWidth="3" strokeLinecap="round" />
@@ -40,7 +40,7 @@ function SketchWireframe({ variant }: { variant: LayoutSketch["variant"] }) {
         <rect width="280" height="160" fill="#faf6ec" />
         {/* Full-bleed hero image area */}
         <rect x="12" y="12" width="256" height="64" rx="5" fill="#cfd9d6" stroke="#c9c1ae" />
-        <circle cx="222" cy="36" r="14" fill="#1f8a5b" opacity="0.18" />
+        <circle cx="222" cy="36" r="14" fill="#b0904a" opacity="0.18" />
         <rect x="26" y="50" width="94" height="10" rx="2.5" fill="#1e2528" opacity="0.85" />
         <rect x="26" y="64" width="60" height="4" rx="2" fill="#59656a" opacity="0.6" />
         {/* 3-column visual tile grid */}
@@ -61,20 +61,20 @@ function SketchWireframe({ variant }: { variant: LayoutSketch["variant"] }) {
       <rect x="14" y="18" width="128" height="10" rx="2.5" fill="#1e2528" opacity="0.88" />
       <rect x="14" y="34" width="108" height="5" rx="2" fill="#59656a" opacity="0.5" />
       <rect x="14" y="44" width="90" height="5" rx="2" fill="#59656a" opacity="0.4" />
-      <rect x="14" y="57" width="66" height="15" rx="4" fill="#1f8a5b" opacity="0.92" />
+      <rect x="14" y="57" width="66" height="15" rx="4" fill="#b0904a" opacity="0.92" />
       <rect x="160" y="14" width="106" height="62" rx="5" fill="#dcd5c4" stroke="#b5ac97" />
       <rect x="172" y="26" width="82" height="10" rx="3" fill="#faf6ec" stroke="#c9c1ae" />
       <rect x="172" y="42" width="82" height="10" rx="3" fill="#faf6ec" stroke="#c9c1ae" />
-      <rect x="172" y="58" width="82" height="10" rx="3" fill="#1f8a5b" opacity="0.7" />
+      <rect x="172" y="58" width="82" height="10" rx="3" fill="#b0904a" opacity="0.7" />
       {/* Pricing / service blocks */}
-      <rect x="14" y="88" width="80" height="46" rx="4" fill="#ece6d8" stroke="#c9c1ae" />
-      <rect x="100" y="88" width="80" height="46" rx="4" fill="#ece6d8" stroke="#1f8a5b" strokeOpacity="0.45" />
-      <rect x="186" y="88" width="80" height="46" rx="4" fill="#ece6d8" stroke="#c9c1ae" />
+      <rect x="14" y="88" width="80" height="46" rx="4" fill="#efece4" stroke="#c9c1ae" />
+      <rect x="100" y="88" width="80" height="46" rx="4" fill="#efece4" stroke="#b0904a" strokeOpacity="0.45" />
+      <rect x="186" y="88" width="80" height="46" rx="4" fill="#efece4" stroke="#c9c1ae" />
       <rect x="24" y="98" width="38" height="6" rx="2" fill="#1e2528" opacity="0.75" />
-      <rect x="110" y="98" width="44" height="6" rx="2" fill="#1f8a5b" opacity="0.85" />
+      <rect x="110" y="98" width="44" height="6" rx="2" fill="#b0904a" opacity="0.85" />
       <rect x="196" y="98" width="36" height="6" rx="2" fill="#1e2528" opacity="0.75" />
       {/* Persistent mobile action bar hint */}
-      <rect x="14" y="142" width="252" height="10" rx="3" fill="#1f8a5b" opacity="0.22" stroke="#1f8a5b" strokeOpacity="0.4" />
+      <rect x="14" y="142" width="252" height="10" rx="3" fill="#b0904a" opacity="0.22" stroke="#b0904a" strokeOpacity="0.4" />
     </svg>
   );
 }

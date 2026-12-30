@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { deriveProject } from "@/lib/derive";
-import { readMessage } from "@/lib/project";
+import { readMessage, withoutNew } from "@/lib/project";
 import { ingestFindingInputs } from "@/lib/rules";
 import {
   AIReading,
@@ -99,16 +99,12 @@ export function useProjectActions(projectId: string) {
         choose(projectId, { type: "ask_client", decision, include });
       },
 
-      /** Makes these the questions to ask, and takes the others off the list. */
-      chooseQuestions(ids: string[], openIds: string[]) {
-        choose(
-          projectId,
-          ...openIds.map((decision): NewChoice => ({
-            type: "ask_client",
-            decision,
-            include: ids.includes(decision),
-          }))
-        );
+      /** Takes back every choice made after this moment about one point. */
+      undoSince(known: Set<string>, decision: string) {
+        change(projectId, (p) => ({
+          ...p,
+          choices: withoutNew(p.choices, known, decision),
+        }));
       },
 
       resolveConflict(

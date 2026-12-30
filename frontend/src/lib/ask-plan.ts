@@ -1,102 +1,130 @@
-import { DerivedProject, Project } from "./schema";
+import { PRIORITY_RANK } from "./decisions";
+import { ConflictRecord, DecisionView, DerivedProject, Project } from "./schema";
 
 /** The most a client will comfortably answer in one message. */
 export const MAX_QUESTIONS = 5;
 
-export type Question = DerivedProject["openQuestions"][number];
-export type AskItem = Question & { hint: string };
-export type TalkReason = "Two answers" | "Needs detail" | "Still open" | "Over five" | "Pictures";
-export type TalkItem = Question & { reason: TalkReason };
-
-export interface AskPlan {
-  /** Short questions that suit a message: yes or no, a date, a range, a name. */
-  easy: AskItem[];
-  /** How it looks is asked with pictures, which only the link can show. */
-  pictures: boolean;
-  /** What needs a conversation, kept for the call sheet. */
-  talk: TalkItem[];
-  /** A reply or call notes were added, so what is still open goes to the call. */
-  replied: boolean;
-  linkAnswered: boolean;
+export interface QuickItem {
+  decision: DecisionView;
+  question: string;
+  answerHint: string;
 }
 
-/** What kind of answer a question needs. */
-const HINT: Record<string, string> = {
-  hosting_accounts: "Yes or no",
-  post_launch_support: "Yes or no",
-  booking_mode: "Pick one",
-  approver: "A name",
-  budget: "A range",
-  deadline: "A date",
-  content_owner: "Who and when",
-  deliverable: "A few words",
+export interface CallItem {
+  decision: DecisionView;
+  question: string;
+  reason: "Needs detail" | "Still open" | "Extra" | "Visual";
+}
+
+export interface EscalationPlan {
+  quickItems: QuickItem[];
+  visualDecision: DecisionView | null;
+  visualAlreadyDone: boolean;
+  conflictItems: ConflictRecord[];
+  callItems: CallItem[];
+  totalOpen: number;
+  hasFollowUpReply: boolean;
+  hasSubmittedLink: boolean;
+}
+
+/** Decisions that are usually yes/no, a single date/range, or a short label. */
+const QUICK_DECISION_HINTS: Record<string, string> = {
+  hosting_accounts: "Yes / No",
+  post_launch_support: "Yes / No",
+  booking_mode: "Pick A / B",
+  approver: "Short name",
+  budget: "Range",
+  deadline: "Date",
+  content_owner: "Who & when",
+  deliverable: "Short choice",
 };
 
-/** Points with several parts, which are easier to explain out loud. */
-const ALWAYS_TALK = new Set(["definition_of_done", "shop_payment_delivery"]);
-const TALK_WHEN_VAGUE = new Set(["pages", "features", "goal_audience"]);
+/** Multi-part decisions better explained out loud when unclear or open. */
+const COMPLEX_DECISIONS = new Set(["definition_of_done", "shop_payment_delivery"]);
+const COMPLEX_WHEN_UNCLEAR = new Set(["pages", "features", "goal_audience"]);
+
+export function formatDecisionQuestion(d: DecisionView, derived: DerivedProject): string {
+  return derived.openQuestions.find((q) => q.decision === d.id)?.question ?? d.preparedQuestion;
+}
 
 /**
- * Sorts the open questions into three stages: ask the easy ones first, check
- * the reply, and call only about what is left. Fixed rules, no guessing.
+ * Sorts what is open into the three stages, with fixed rules:
+ *  - Quick ask (link or WhatsApp): yes/no and short answers, five at most
+ *  - Quick ask (link only): look and feel on design work, with three sketches
+ *  - Call sheet: conflicts, topics with several parts, overflow, and anything
+ *    still open after a client reply was checked
  */
-export function planAsk(project: Project, derived: DerivedProject): AskPlan {
-  const byId = new Map(derived.decisions.map((d) => [d.id, d]));
-  const links = project.clientLinks.filter((l) => !l.revokedAt && l.submittedAt);
-  const replied = project.messages.length > 1;
-  const { liked, disliked } = derived.visualTraits;
-  const picturesDone =
-    links.some((l) => l.includeSketches) || liked.length > 0 || disliked.length > 0;
+export function buildEscalationPlan(project: Project, derived: DerivedProject): EscalationPlan {
+  const hasFollowUpReply = project.messages.length > 1;
+  const answeredLinks = project.clientLinks.filter((l) => !l.revokedAt && l.submittedAt);
+  const conflictItems = derived.openConflicts;
+  const conflictIds = new Set(conflictItems.map((c) => c.decision));
+  const isOpen = (d: DecisionView) =>
+    (d.status === "unclear" || d.status === "missing") && !conflictIds.has(d.id);
 
-  const candidates: AskItem[] = [];
-  const talk: TalkItem[] = [];
-  let pictures = false;
+  const traitsSubmitted =
+    answeredLinks.some((l) => l.includeSketches) ||
+    derived.visualTraits.liked.length > 0 ||
+    derived.visualTraits.disliked.length > 0;
 
-  for (const q of derived.openQuestions) {
-    const d = byId.get(q.decision);
-    if (!d) continue;
-    const hint = HINT[d.id] ?? "A short answer";
-    if (d.conflict && !d.conflict.resolved) {
-      talk.push({ ...q, reason: "Two answers" });
-    } else if (d.id === "look_and_feel") {
-      if (project.isDesignWork && !picturesDone) {
-        pictures = true;
-        talk.push({ ...q, reason: "Pictures" });
-      } else {
-        talk.push({ ...q, reason: replied || picturesDone ? "Still open" : "Needs detail" });
-      }
-    } else if (replied) {
-      talk.push({ ...q, reason: "Still open" });
-    } else if (d.queuedForClient) {
-      // The freelancer already chose to send this one.
-      candidates.push({ ...q, hint });
-    } else if (ALWAYS_TALK.has(d.id) || (TALK_WHEN_VAGUE.has(d.id) && d.status === "unclear")) {
-      talk.push({ ...q, reason: "Needs detail" });
+  const look = derived.decisions.find((d) => d.id === "look_and_feel" && isOpen(d)) ?? null;
+  const visualAlreadyDone = Boolean(look) && project.isDesignWork && traitsSubmitted;
+  const visualDecision = look && project.isDesignWork && !traitsSubmitted ? look : null;
+
+  const remaining = derived.decisions
+    .filter((d) => isOpen(d) && d.id !== "look_and_feel")
+    .sort((a, b) => {
+      const p = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+      if (p !== 0) return p;
+      return Number(b.status === "unclear") - Number(a.status === "unclear");
+    });
+
+  const candidates: QuickItem[] = [];
+  const callItems: CallItem[] = [];
+  for (const decision of remaining) {
+    const question = formatDecisionQuestion(decision, derived);
+    const complex =
+      COMPLEX_DECISIONS.has(decision.id) ||
+      (COMPLEX_WHEN_UNCLEAR.has(decision.id) && decision.status === "unclear");
+    if (hasFollowUpReply) {
+      callItems.push({ decision, question, reason: "Still open" });
+    } else if (complex && !decision.queuedForClient) {
+      callItems.push({ decision, question, reason: "Needs detail" });
     } else {
-      candidates.push({ ...q, hint });
+      candidates.push({
+        decision,
+        question,
+        answerHint:
+          QUICK_DECISION_HINTS[decision.id] ?? (decision.isCustom ? "Quick Q" : "Short answer"),
+      });
     }
+  }
+  if (look && !visualDecision) {
+    callItems.push({
+      decision: look,
+      question: formatDecisionQuestion(look, derived),
+      reason: hasFollowUpReply || visualAlreadyDone ? "Still open" : "Needs detail",
+    });
   }
 
-  // A question the freelancer chose always gets a place; the order stays the same.
-  const queued = (q: AskItem) => byId.get(q.decision)?.queuedForClient ?? false;
-  const room = new Set(
-    [...candidates.filter(queued), ...candidates.filter((q) => !queued(q))].slice(0, MAX_QUESTIONS)
-  );
-  const easy = candidates.filter((q) => room.has(q));
+  // Questions the freelancer chose while checking always get a place.
+  const chosen = candidates.filter((q) => q.decision.queuedForClient);
+  const others = candidates.filter((q) => !q.decision.queuedForClient);
+  const room = new Set([...chosen, ...others].slice(0, MAX_QUESTIONS));
+  const quickItems = candidates.filter((q) => room.has(q));
   for (const q of candidates) {
-    if (!room.has(q)) {
-      const { decision, title, priority, question, basis } = q;
-      talk.push({ decision, title, priority, question, basis, reason: "Over five" });
-    }
+    if (!room.has(q)) callItems.push({ decision: q.decision, question: q.question, reason: "Extra" });
   }
-  const rank: TalkReason[] = ["Two answers", "Needs detail", "Still open", "Over five", "Pictures"];
-  talk.sort((a, b) => rank.indexOf(a.reason) - rank.indexOf(b.reason));
 
   return {
-    easy,
-    pictures,
-    talk,
-    replied,
-    linkAnswered: links.length > 0,
+    quickItems,
+    visualDecision,
+    visualAlreadyDone,
+    conflictItems,
+    callItems,
+    totalOpen:
+      conflictItems.length + quickItems.length + (visualDecision ? 1 : 0) + callItems.length,
+    hasFollowUpReply,
+    hasSubmittedLink: answeredLinks.length > 0,
   };
 }

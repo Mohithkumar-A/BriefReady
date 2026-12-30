@@ -1,18 +1,23 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Check, List, MessageCircleQuestionMark } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { ArrowRight, List, MessageCircleQuestionMark, Pencil } from "lucide-react";
+import { RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DecisionView, DerivedProject, Project } from "@/lib/schema";
-import { BriefPreview } from "./BriefPreview";
 import { FullList } from "./FullList";
-import { MarkKey, MessageText } from "./MessageText";
+import { MessageText } from "./MessageText";
 import { ProjectActions } from "./useProjectActions";
-import { QuickAnswers, Status, StepHeading, statusOf } from "./ui";
 
-type View = "overview" | "card" | "pause" | "done" | "list";
+/** Where the walk rests: after the must-haves, or at the very end. */
+type Stop = "must" | "end";
 
-const isOpen = (d: DecisionView) => d.status === "unclear" || d.status === "missing";
+const openConflict = (d: DecisionView) => (d.conflict && !d.conflict.resolved ? d.conflict : null);
+const wantsLessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
+/**
+ * The client's words beside the brief they become. One blank is open at a
+ * time; answering it moves the words into the brief and opens the next blank.
+ */
 export function CheckScreen({
   project,
   derived,
@@ -20,6 +25,7 @@ export function CheckScreen({
   startInList,
   onAsk,
   onBrief,
+  say,
 }: {
   project: Project;
   derived: DerivedProject;
@@ -27,432 +33,468 @@ export function CheckScreen({
   startInList: boolean;
   onAsk: () => void;
   onBrief: () => void;
+  say: (text: string, undo?: () => void) => void;
 }) {
-  const [view, setView] = useState<View>(startInList ? "list" : "overview");
-  /** Fixed when checking starts, so cards do not jump as answers come in. */
-  const [cards, setCards] = useState<string[]>([]);
-  const [index, setIndex] = useState(0);
-  const [forward, setForward] = useState(true);
-  const [justSettled, setJustSettled] = useState<string | null>(null);
+  const open = new Set(derived.openQuestions.map((q) => q.decision));
+  const included = derived.decisions.filter((d) => d.status !== "ruled_out" || d.answeredByPerson);
+  const must = included.filter((d) => d.priority === "high");
+  const rest = included.filter((d) => d.priority !== "high");
+  const order = [...must, ...rest];
+  const toDo = (d: DecisionView) => open.has(d.id) && !d.queuedForClient;
 
-  const toCheck = useMemo(
-    () =>
-      derived.openQuestions
-        .map((q) => derived.decisions.find((d) => d.id === q.decision))
-        .filter((d): d is DecisionView => d !== undefined && !d.queuedForClient),
-    [derived]
+  const [active, setActive] = useState<string | null>(() => order.find(toDo)?.id ?? null);
+  const [stop, setStop] = useState<Stop | null>(() => (order.some(toDo) ? null : "end"));
+  const [listOpen, setListOpen] = useState(startInList);
+  const started = useRef(false);
+  /** Where the page stood when the list was opened over it. */
+  const place = useRef<number | null>(null);
+  const flight = useRef<{ from: DOMRect; text: string; to: string } | null>(null);
+  const activeRowRef = useRef<HTMLLIElement>(null);
+
+  const current = order.find((d) => d.id === active) ?? null;
+  const conflict = current ? openConflict(current) : null;
+  const lit = new Set(
+    conflict
+      ? [conflict.findingA.id, conflict.findingB.id]
+      : (current?.activeFindings ?? []).map((e) => e.finding.id)
   );
-  const mustHaves = cards.filter(
-    (id) => derived.decisions.find((d) => d.id === id)?.priority === "high"
-  ).length;
-  const current = derived.decisions.find((d) => d.id === cards[index]);
-  const waiting = derived.decisions.filter((d) => isOpen(d) && d.queuedForClient).length;
+  const blanks = order.filter((d) => open.has(d.id)).length;
+  const toAsk = derived.openQuestions.length;
 
-  function begin() {
-    if (toCheck.length === 0) {
-      setView("done");
+  function openRow(id: string) {
+    setStop(null);
+    setActive(id);
+  }
+
+  function goOn(from: DecisionView) {
+    const at = order.indexOf(from);
+    const next = order.slice(at + 1).find(toDo);
+    if (next && !(from.priority === "high" && next.priority !== "high")) {
+      setActive(next.id);
       return;
     }
-    setCards(toCheck.map((d) => d.id));
-    setIndex(0);
-    setForward(true);
-    setView("card");
+    setActive(null);
+    setStop(next ? "must" : "end");
   }
 
-  function next(settledId: string | null = null) {
-    setJustSettled(settledId);
-    setForward(true);
-    const to = index + 1;
-    if (to >= cards.length) {
-      setView("done");
+  function goBack(from: DecisionView) {
+    const before = order[order.indexOf(from) - 1];
+    if (before) openRow(before.id);
+  }
+
+  /** Runs one choice, sends the words over to the brief, and offers a way back. */
+  function answer(d: DecisionView, said: string, act: () => void, source?: Element | null) {
+    const known = new Set(project.choices.map((c) => c.id));
+    if (source) flight.current = { from: source.getBoundingClientRect(), text: said, to: d.id };
+    act();
+    goOn(d);
+    say(`${d.title}: ${said}`, () => {
+      actions.undoSince(known, d.id);
+      openRow(d.id);
+    });
+  }
+
+  // The answer travels from where it was to its line in the brief.
+  useLayoutEffect(() => {
+    const f = flight.current;
+    flight.current = null;
+    if (!f || wantsLessMotion()) return;
+    const target = document.getElementById(`line-${f.to}`);
+    if (!target) return;
+    const to = target.getBoundingClientRect();
+    const ghost = document.createElement("span");
+    ghost.textContent = f.text;
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.cssText = `position:fixed;left:${f.from.left}px;top:${f.from.top}px;z-index:60;pointer-events:none;max-width:22rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:6px;padding:2px 8px;font-weight:600;background:var(--accent);color:var(--on-accent)`;
+    document.body.appendChild(ghost);
+    target.animate([{ opacity: 0 }, { opacity: 0, offset: 0.8 }, { opacity: 1 }], 460);
+    ghost
+      .animate(
+        [
+          { transform: "none" },
+          { transform: `translate(${to.left - f.from.left - 8}px, ${to.top - f.from.top - 2}px)` },
+        ],
+        { duration: 440, easing: "cubic-bezier(0.77, 0, 0.175, 1)" }
+      )
+      .finished.finally(() => ghost.remove());
+  });
+
+  // Keep the open blank in view, without moving the page when it already is.
+  useEffect(() => {
+    if (!started.current) {
+      started.current = true;
       return;
     }
-    setIndex(to);
-    setView(to === mustHaves && mustHaves > 0 ? "pause" : "card");
-  }
+    if (place.current !== null) return;
+    const target = active
+      ? document.getElementById(`row-${active}`)
+      : document.getElementById("what-next");
+    target?.scrollIntoView({
+      block: "nearest",
+      behavior: wantsLessMotion() ? "auto" : "smooth",
+    });
+    target?.querySelector<HTMLElement>("[tabindex='-1']")?.focus({ preventScroll: true });
+  }, [active, stop]);
 
-  function back() {
-    setJustSettled(null);
-    setForward(false);
-    if (view === "pause") {
-      setIndex(index - 1);
-      setView("card");
-    } else if (view === "done" && cards.length > 0) {
-      setIndex(cards.length - 1);
-      setView("card");
-    } else if (index === 0) {
-      setView("overview");
-    } else {
-      setIndex(index - 1);
-    }
-  }
+  const rows = (list: DecisionView[]) => (
+    <ul className="border-t border-ink-line">
+      {list.map((d) =>
+        d.id === active ? (
+          <li
+            key={d.id}
+            id={`row-${d.id}`}
+            ref={activeRowRef}
+            className="scroll-mt-64 scroll-mb-24 lg:scroll-mt-20"
+          >
+            <OpenBlank
+              d={d}
+              first={order[0]?.id === d.id}
+              onAnswer={(text, source) =>
+                answer(d, text, () => actions.setStatus(d.id, "confirmed", text), source)
+              }
+              onPick={(side, source) => {
+                const c = openConflict(d);
+                if (!c) return;
+                const quote = side === "keep_a" ? c.findingA : c.findingB;
+                const mark = [
+                  ...document.querySelectorAll<HTMLElement>(`[data-finding="${quote.id}"]`),
+                ].find((el) => el.offsetParent !== null);
+                answer(d, quote.quote, () => actions.resolveConflict(c, side), mark ?? source);
+              }}
+              onAskClient={() => answer(d, "Ask the client", () => actions.askClient(d.id, true))}
+              onLeaveOut={() => answer(d, "Not included", () => actions.setStatus(d.id, "ruled_out"))}
+              onBack={() => goBack(d)}
+              onSkip={() => goOn(d)}
+            />
+          </li>
+        ) : (
+          <li key={d.id} id={`row-${d.id}`} className="scroll-mt-64 border-b border-ink-line lg:scroll-mt-20">
+            <Line d={d} open={open.has(d.id)} onOpen={() => openRow(d.id)} />
+          </li>
+        )
+      )}
+    </ul>
+  );
 
-  if (view === "list") {
-    return (
-      <FullList
-        project={project}
-        derived={derived}
-        actions={actions}
-        onGuided={() => setView("overview")}
-        onNext={derived.openQuestions.length > 0 ? onAsk : onBrief}
-      />
-    );
-  }
+  const next = (at: Stop) => (
+    <WhatNext
+      at={at}
+      ready={derived.readyToQuote}
+      toAsk={toAsk}
+      more={rest.filter(toDo).length}
+      onAsk={onAsk}
+      onBrief={onBrief}
+      onMore={() => {
+        const first = rest.find(toDo);
+        if (first) openRow(first.id);
+      }}
+    />
+  );
 
   return (
-    <div className="mx-auto grid w-full max-w-[1200px] grid-cols-1 items-start gap-8 px-4 pt-7 pb-16 sm:px-6 sm:pt-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:gap-12">
-      <div className="min-w-0">
-        {view === "overview" && (
-          <Overview
-            project={project}
-            derived={derived}
-            left={toCheck.length}
-            onBegin={begin}
-            onAsk={onAsk}
-            onBrief={onBrief}
-            onList={() => setView("list")}
-          />
-        )}
+    <div className="lg:grid lg:grid-cols-[37%_minmax(0,1fr)]">
+      <h1 className="sr-only">Check the message</h1>
 
-        {view === "card" && current && (
-          <div key={current.id} className={forward ? "enter-next" : "enter-back"}>
-            <Progress index={index} mustHaves={mustHaves} total={cards.length} />
-            <QuestionCard
-              d={current}
-              project={project}
-              derived={derived}
-              actions={actions}
-              onNext={next}
-              onBack={back}
-            />
-          </div>
-        )}
-
-        {view === "pause" && (
-          <div className={forward ? "enter-next" : "enter-back"}>
-            <StepHeading>The must-haves are done</StepHeading>
-            <p className="mt-3 max-w-[52ch] text-lead text-soft">
-              {cards.length - mustHaves === 1
-                ? "One smaller point is left."
-                : `${cards.length - mustHaves} smaller points are left.`}{" "}
-              They make the brief better, but you can also stop here.
-            </p>
-            <div className="mt-7 flex flex-wrap gap-3">
-              <button type="button" onClick={() => setView("card")} className="btn btn-main">
-                Keep going
-                <ArrowRight size={20} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={derived.openQuestions.length > 0 ? onAsk : onBrief}
-                className="btn btn-second min-h-13"
-              >
-                {derived.openQuestions.length > 0 ? "Go to the questions" : "Open the brief"}
-              </button>
-              <button type="button" onClick={back} className="btn btn-quiet min-h-13">
-                <ArrowLeft size={18} aria-hidden="true" />
-                Back
-              </button>
-            </div>
-          </div>
-        )}
-
-        {view === "done" && (
-          <div className={forward ? "enter-next" : "enter-back"}>
-            <StepHeading>
-              {derived.openQuestions.length === 0 ? "Everything is answered" : "That was the last one"}
-            </StepHeading>
-            <p className="mt-3 max-w-[52ch] text-lead text-soft">
-              {derived.openQuestions.length === 0
-                ? "Your brief has no gaps left."
-                : waiting > 0
-                  ? `${waiting} ${waiting === 1 ? "question is" : "questions are"} ready for your client. We have written the message for you.`
-                  : `${derived.openQuestions.length} ${derived.openQuestions.length === 1 ? "point is" : "points are"} still open. You can ask your client about them now.`}
-            </p>
-            <div className="mt-7 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={derived.openQuestions.length > 0 ? onAsk : onBrief}
-                className="btn btn-main"
-              >
-                {derived.openQuestions.length > 0 ? "Ask the client" : "Open the brief"}
-                <ArrowRight size={20} aria-hidden="true" />
-              </button>
-              {derived.openQuestions.length > 0 && (
-                <button type="button" onClick={onBrief} className="btn btn-second min-h-13">
-                  Open the brief
-                </button>
-              )}
-              {cards.length > 0 && (
-                <button type="button" onClick={back} className="btn btn-quiet min-h-13">
-                  <ArrowLeft size={18} aria-hidden="true" />
-                  Back
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <aside aria-label="The brief so far" className="min-w-0 lg:sticky lg:top-24">
-        <details className="lg:hidden">
-          <summary className="btn btn-second w-full">
-            See the brief so far ({derived.counts.confirmed} of{" "}
-            {derived.decisions.length - derived.counts.ruledOut} confirmed)
-          </summary>
-          <div className="mt-3">
-            <BriefPreview title={project.title} derived={derived} current={view === "card" ? current?.id : null} />
-          </div>
-        </details>
-        <div className="hidden max-h-[calc(100vh-7.5rem)] overflow-y-auto rounded-lg lg:block" tabIndex={0} role="region" aria-label="Preview of the brief">
-          <BriefPreview
-            title={project.title}
-            derived={derived}
-            current={view === "card" ? current?.id : null}
-            justSettled={justSettled}
-          />
+      <aside aria-label="What your client wrote" className="max-lg:hidden">
+        <div className="sticky top-[52px] max-h-[calc(100dvh-52px)] overflow-y-auto px-6 py-8 xl:px-10">
+          <Words project={project} derived={derived} lit={lit} onPick={openRow} />
         </div>
       </aside>
+      <PhoneWords project={project} derived={derived} lit={lit} hasPoint={current !== null} onPick={openRow} />
+
+      <section
+        aria-label="The brief so far"
+        className="on-paper min-h-[calc(100dvh-52px)] rounded-t-[1.25rem] bg-paper px-4 pt-6 pb-20 text-ink sm:px-8 lg:rounded-tr-none lg:px-14 lg:pt-8"
+      >
+        <div className="mx-auto max-w-[52rem]">
+          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+            <h2 className="min-w-0 text-title font-semibold tracking-[-0.02em] break-words">{project.title}</h2>
+            <div className="-mr-2.5 flex flex-wrap items-center gap-1 max-sm:-ml-0 max-sm:w-full max-sm:justify-between">
+              <p aria-live="polite" className="font-medium whitespace-nowrap text-ink-soft tabular-nums">
+                {blanks === 0 ? "No blanks left" : `${count(blanks, "blank")} left`}
+              </p>
+              <button type="button" onClick={() => {
+                  place.current = window.scrollY;
+                  setListOpen(true);
+                }} className="btn btn-plain min-h-11 whitespace-nowrap">
+                <List size={18} aria-hidden="true" />
+                All points
+              </button>
+            </div>
+          </div>
+          <Progress total={order.length} done={order.length - blanks} />
+
+          <h3 className="mt-6 mb-2 font-semibold">Needed before you quote</h3>
+          {rows(must)}
+          {stop === "must" && next("must")}
+
+          {rest.length > 0 && (
+            <>
+              <h3 className="mt-9 mb-2 font-semibold">Good to know</h3>
+              {rows(rest)}
+            </>
+          )}
+
+          {derived.exclusions.some((x) => !x.byYou) && (
+            <p className="mt-6 text-ink-soft">
+              <span className="font-semibold text-ink">Client does not want:</span>{" "}
+              {derived.exclusions
+                .filter((x) => !x.byYou)
+                .map((x) => x.quote || x.title)
+                .join(", ")}
+            </p>
+          )}
+          {stop === "end" && next("end")}
+        </div>
+      </section>
+
+      {current && !listOpen && <Wire rowRef={activeRowRef} watch={active} />}
+      {listOpen && (
+        <FullList
+          project={project}
+          derived={derived}
+          actions={actions}
+          onClose={() => {
+            setListOpen(false);
+            // The open blank may have been settled in the list.
+            if (!active || !open.has(active)) {
+              const first = order.find(toDo);
+              setActive(first?.id ?? null);
+              setStop(first ? null : "end");
+            }
+            requestAnimationFrame(() => {
+              if (place.current !== null) window.scrollTo({ top: place.current });
+              place.current = null;
+            });
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function Overview({
+function Progress({ total, done }: { total: number; done: number }) {
+  return (
+    <div className="mt-3 h-1 overflow-hidden rounded-full bg-[#dedacd]" aria-hidden="true">
+      <div
+        className="h-full origin-left rounded-full bg-ink-ok transition-transform duration-500 ease-[var(--ease-out)]"
+        style={{ transform: `scaleX(${total === 0 ? 1 : done / total})` }}
+      />
+    </div>
+  );
+}
+
+function Words({
   project,
   derived,
-  left,
-  onBegin,
-  onAsk,
-  onBrief,
-  onList,
+  lit,
+  onPick,
 }: {
   project: Project;
   derived: DerivedProject;
-  left: number;
-  onBegin: () => void;
-  onAsk: () => void;
-  onBrief: () => void;
-  onList: () => void;
+  lit: Set<string>;
+  onPick: (decisionId: string) => void;
 }) {
-  const { counts } = derived;
-  const clash = counts.conflicts;
-  const facts = [
-    { n: counts.confirmed, kind: "confirmed" as const, text: "You can rely on these." },
-    { n: clash, kind: "conflict" as const, text: "The client said two different things." },
-    { n: counts.unclear - clash, kind: "unclear" as const, text: "Mentioned, but too loosely to quote from." },
-    { n: counts.missing, kind: "missing" as const, text: "Not mentioned at all." },
-    { n: derived.exclusions.length, kind: "ruled_out" as const, text: "The client does not want these." },
-  ].filter((f) => f.n > 0);
-  const kinds = facts.map((f) => f.kind).filter((k) => k !== "missing");
-
   return (
-    <div className="enter">
-      <StepHeading>
-        {counts.confirmed === 0
-          ? "This message leaves a lot open"
-          : left === 0
-            ? "This message is checked"
-            : `${counts.confirmed} ${counts.confirmed === 1 ? "point is" : "points are"} confirmed, ${counts.unclear + counts.missing} still open`}
-      </StepHeading>
-
+    <div className="words space-y-6 text-lead leading-[1.75]">
       {project.messages.map((m) => (
-        <figure key={m.id} className="mt-5 rounded-2xl rounded-tl-sm bg-panel px-5 py-4">
-          {project.messages.length > 1 && (
-            <figcaption className="mb-2 text-note text-dim">{m.label}</figcaption>
-          )}
-          <MessageText message={m} derived={derived} />
-        </figure>
+        <div key={m.id}>
+          {project.messages.length > 1 && <p className="mb-1 text-note font-medium">{m.label}</p>}
+          <MessageText message={m} derived={derived} lit={lit} onPickPhrase={onPick} />
+        </div>
       ))}
-      <div className="mt-3">
-        <MarkKey kinds={kinds} />
+    </div>
+  );
+}
+
+/** On a phone only the sentence that matters now stays above the brief. */
+function PhoneWords({
+  project,
+  derived,
+  lit,
+  hasPoint,
+  onPick,
+}: {
+  project: Project;
+  derived: DerivedProject;
+  lit: Set<string>;
+  hasPoint: boolean;
+  onPick: (decisionId: string) => void;
+}) {
+  const [whole, setWhole] = useState(false);
+  const lines = project.messages.flatMap((m) =>
+    [
+      ...new Set(
+        derived.decisions
+          .flatMap((d) => d.findings)
+          .filter((e) => e.finding.messageId === m.id && lit.has(e.finding.id))
+          .map((e) => e.finding.line)
+      ),
+    ]
+      .sort((a, b) => a - b)
+      .map((line) => ({ m, line }))
+  );
+  return (
+    <div className="sticky top-[52px] z-10 bg-bg px-4 pt-3 pb-1 lg:hidden">
+      <div className={`words text-[1.0625rem] leading-[1.65] ${whole ? "max-h-[55dvh]" : "max-h-32"} overflow-y-auto`} tabIndex={0} role="region" aria-label="What your client wrote">
+        {whole ? (
+          <Words
+            project={project}
+            derived={derived}
+            lit={lit}
+            onPick={(id) => {
+              setWhole(false);
+              onPick(id);
+            }}
+          />
+        ) : lines.length > 0 ? (
+          lines.map(({ m, line }) => (
+            <MessageText key={`${m.id}-${line}`} message={m} derived={derived} lit={lit} onlyLine={line} />
+          ))
+        ) : (
+          <p>{hasPoint ? "Your client did not mention this." : "You have been through the whole message."}</p>
+        )}
       </div>
+      <button type="button" aria-expanded={whole} onClick={() => setWhole((w) => !w)} className="btn btn-quiet min-h-11 -ml-3 text-note text-ask">
+        {whole ? "Show less" : "Whole message"}
+      </button>
+    </div>
+  );
+}
 
-      <ul className="mt-6 divide-y divide-line border-y border-line">
-        {facts.map((f) => (
-          <li key={f.kind} className="flex items-baseline gap-4 py-2.5">
-            <span className="w-7 shrink-0 text-right font-display text-lead font-bold tabular-nums">
-              {f.n}
-            </span>
-            <span className="w-32 shrink-0">
-              <Status kind={f.kind} />
-            </span>
-            <span className="text-note text-soft">{f.text}</span>
-          </li>
-        ))}
-      </ul>
-
-      <div className="mt-7 flex flex-wrap gap-3">
-        {left > 0 ? (
+/** A line of the brief at rest. Tapping it opens it again. */
+function Line({ d, open, onOpen }: { d: DecisionView; open: boolean; onOpen: () => void }) {
+  const waiting = open && d.queuedForClient;
+  const out = d.status === "ruled_out";
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group -mx-2 grid min-h-13 w-[calc(100%+1rem)] items-center gap-x-5 px-2 py-2.5 text-left transition-colors hover:bg-[rgba(21,21,24,0.05)] sm:grid-cols-[12rem_minmax(0,1fr)_1.25rem]"
+    >
+      <span className="font-medium text-ink-soft">{d.title}</span>
+      <span id={`line-${d.id}`} className="min-w-0 font-medium break-words">
+        {out ? (
+          <span className="text-ink-soft">Not included</span>
+        ) : waiting ? (
+          <span className="inline-flex items-center gap-2 text-ink-ask">
+            <MessageCircleQuestionMark size={18} aria-hidden="true" />
+            On the list for your client
+          </span>
+        ) : open ? (
           <>
-            <button type="button" onClick={onBegin} className="btn btn-main">
-              {left === 1 ? "Go through the last one" : "Go through them one by one"}
-              <ArrowRight size={20} aria-hidden="true" />
-            </button>
-            <button type="button" onClick={onAsk} className="btn btn-second min-h-13">
-              Skip to the questions
-            </button>
+            <span className="sr-only">Blank</span>
+            <span className="blank my-2.5" aria-hidden="true" />
           </>
         ) : (
-          <button
-            type="button"
-            onClick={derived.openQuestions.length > 0 ? onAsk : onBrief}
-            className="btn btn-main"
-          >
-            {derived.openQuestions.length > 0 ? "Ask the client" : "Open the brief"}
-            <ArrowRight size={20} aria-hidden="true" />
-          </button>
+          d.briefLine
         )}
-        <button type="button" onClick={onList} className="btn btn-quiet min-h-13">
-          <List size={19} aria-hidden="true" />
-          See and edit the full list
-        </button>
-      </div>
-    </div>
+      </span>
+      <Pencil
+        size={16}
+        aria-hidden="true"
+        className="text-ink-soft opacity-0 transition-opacity group-hover:opacity-100 max-sm:hidden"
+      />
+    </button>
   );
 }
 
-function Progress({
-  index,
-  mustHaves,
-  total,
-}: {
-  index: number;
-  mustHaves: number;
-  total: number;
-}) {
-  const inMust = index < mustHaves;
-  const count = inMust ? mustHaves : total - mustHaves;
-  const n = inMust ? index + 1 : index - mustHaves + 1;
-  return (
-    <div className="mb-6">
-      <p className="text-note text-dim">
-        {inMust ? "Must-have" : "Good to know"} {n} of {count}
-      </p>
-      <div className="mt-2 flex gap-1.5" aria-hidden="true">
-        {Array.from({ length: count }, (_, i) => (
-          <span
-            key={i}
-            className={`h-1.5 flex-1 rounded-full ${i < n ? "bg-accent" : "bg-raised"}`}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** Why this point is on the list, in one plain sentence. */
-function reason(d: DecisionView): string {
-  if (d.conflict && !d.conflict.resolved) {
-    return d.conflict.acrossTopics
-      ? "These two do not fit together."
-      : d.conflict.findingA.origin === "ai"
-        ? "The client gave two different answers."
-        : "The new message does not match the earlier answer.";
+/** What is known about this point, in one short sentence. */
+function known(d: DecisionView): string | null {
+  const c = openConflict(d);
+  if (c) {
+    return c.acrossTopics
+      ? `“${c.findingA.quote}” and “${c.findingB.quote}” do not fit together.`
+      : null;
   }
-  if (d.status === "missing") return `The message does not mention this. ${d.why}`;
-  const rule = d.activeFindings.find((e) => e.outcome === "unclear");
-  if (rule?.firedRule === 2) return "It is not certain whether the client wants this.";
-  if (rule?.firedRule === 3) return "The client was not sure about this yet.";
-  return `This is too loose to quote from. ${d.why}`;
+  if (d.status === "confirmed" || d.status === "ruled_out") return null;
+  if (d.quotes.length === 0) return "Your client did not mention this.";
+  return `Your client only said ${d.quotes.map((q) => `“${q}”`).join(", ")}.`;
 }
 
-function QuestionCard({
+function OpenBlank({
   d,
-  project,
-  derived,
-  actions,
-  onNext,
+  first,
+  onAnswer,
+  onPick,
+  onAskClient,
+  onLeaveOut,
   onBack,
+  onSkip,
 }: {
   d: DecisionView;
-  project: Project;
-  derived: DerivedProject;
-  actions: ProjectActions;
-  onNext: (settledId?: string | null) => void;
+  first: boolean;
+  onAnswer: (text: string, source: Element | null) => void;
+  onPick: (side: "keep_a" | "keep_b", source: Element) => void;
+  onAskClient: () => void;
+  onLeaveOut: () => void;
   onBack: () => void;
+  onSkip: () => void;
 }) {
-  const answered = d.answeredByPerson && d.status === "confirmed";
-  const [text, setText] = useState(answered ? d.briefLine : "");
+  const conflict = openConflict(d);
+  const sides = conflict && !conflict.acrossTopics ? conflict : null;
+  const settled = d.status === "confirmed" ? d.briefLine : "";
+  const [text, setText] = useState(settled);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const conflict = d.conflict && !d.conflict.resolved ? d.conflict : null;
-  const choice = conflict && !conflict.acrossTopics ? conflict : null;
-
-  // The sentences this point came from, without repeating a line.
-  const sources = (conflict ? [conflict.findingA, conflict.findingB] : d.activeFindings.map((e) => e.finding))
-    .filter((f, i, all) => all.findIndex((x) => x.messageId === f.messageId && x.line === f.line) === i)
-    .map((f) => ({ f, message: project.messages.find((m) => m.id === f.messageId) }))
-    .filter((s) => s.message !== undefined);
-
-  function save(e: React.FormEvent) {
-    e.preventDefault();
-    if (!text.trim()) {
-      inputRef.current?.focus();
-      return;
-    }
-    if (!(answered && text.trim() === d.briefLine)) {
-      actions.setStatus(d.id, "confirmed", text.trim());
-    }
-    onNext(d.id);
-  }
+  const note = known(d);
+  const ready = text.trim() !== "";
 
   return (
-    <div>
-      <StepHeading>{choice ? `${d.title}: which one is right?` : d.ask}</StepHeading>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <Status kind={statusOf(d)} />
-        <p className="text-soft">
-          {answered || d.status === "ruled_out" || d.queuedForClient
-            ? d.status === "ruled_out"
-              ? "You left this out of the project."
-              : answered
-                ? "You answered this."
-                : "This is on the list for your client."
-            : reason(d)}
-        </p>
-      </div>
+    <div className="unfold -mx-3 my-1 rounded-xl bg-paper-well px-3 pt-4 pb-2 sm:-mx-6 sm:px-6 sm:pt-5">
+      <p className="font-medium text-ink-ask">{d.title}</p>
+      <h4 tabIndex={-1} className="mt-0.5 text-[1.5rem] leading-tight font-semibold tracking-[-0.015em]">
+        {sides ? `${sides.findingA.quote} or ${sides.findingB.quote}?` : d.isCustom ? d.preparedQuestion : d.ask}
+      </h4>
+      {note && <p className="mt-1.5 text-[#46464c]">{note}</p>}
 
-      {sources.length > 0 && (
-        <blockquote className="mt-5 rounded-2xl rounded-tl-sm bg-panel px-5 py-4">
-          {sources.map(({ f, message }) => (
-            <MessageText
-              key={f.id}
-              message={message!}
-              derived={derived}
-              activeDecision={d.id}
-              onlyLine={f.line}
-            />
-          ))}
-        </blockquote>
-      )}
-
-      {choice && (
-        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-          {[choice.findingA, choice.findingB].map((f, i) => (
+      {sides ? (
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:flex">
+          {(["keep_a", "keep_b"] as const).map((side) => (
             <button
-              key={f.id}
+              key={side}
               type="button"
-              onClick={() => {
-                actions.resolveConflict(choice, i === 0 ? "keep_a" : "keep_b");
-                onNext(d.id);
-              }}
-              className="btn btn-second min-h-16 text-lead"
+              onClick={(e) => onPick(side, e.currentTarget)}
+              className="btn btn-ink min-h-14 min-w-0 px-5 text-lead break-words sm:min-w-36"
             >
-              &ldquo;{f.quote}&rdquo;
+              {side === "keep_a" ? sides.findingA.quote : sides.findingB.quote}
             </button>
           ))}
         </div>
+      ) : (
+        !settled &&
+        d.quickAnswers.length > 0 && (
+          <div className="mt-4 flex flex-wrap gap-2.5 max-sm:flex-col">
+            {d.quickAnswers.map((a) => (
+              <button
+                key={a}
+                type="button"
+                onClick={(e) => onAnswer(a, e.currentTarget)}
+                className="btn btn-ink min-h-12 text-left font-medium"
+              >
+                {a}
+              </button>
+            ))}
+          </div>
+        )
       )}
 
-      <form onSubmit={save} className="mt-6">
-        <label htmlFor={`answer-${d.id}`} className="font-semibold">
-          {choice ? "Or type the right answer" : "If you know the answer, type it here"}
-        </label>
+      <form
+        className="mt-3 flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!ready) inputRef.current?.focus();
+          else if (text.trim() === settled) onSkip();
+          else onAnswer(text.trim(), inputRef.current);
+        }}
+      >
         <textarea
           ref={inputRef}
           id={`answer-${d.id}`}
           name={`answer-${d.id}`}
-          rows={2}
+          aria-label={`Your answer: ${d.title}`}
+          rows={1}
           value={text}
+          placeholder={sides || (!settled && d.quickAnswers.length > 0) ? "Something else" : "Type the answer"}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -460,59 +502,138 @@ function QuestionCard({
               e.currentTarget.form?.requestSubmit();
             }
           }}
-          className="field mt-2 resize-none bg-panel"
+          className="field field-sheet field-sizing-content max-h-40 min-w-0 flex-1 resize-none"
         />
-        {!text && (
-          <QuickAnswers
-            options={choice ? [] : d.quickAnswers}
-            onPick={(t) => {
-              setText(t);
-              inputRef.current?.focus();
-            }}
-          />
-        )}
-        <div className="mt-5 flex flex-wrap gap-3">
-          {text.trim() ? (
-            <button type="submit" className="btn btn-main">
-              <Check size={20} aria-hidden="true" />
-              Save and continue
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                actions.askClient(d.id, true);
-                onNext();
-              }}
-              className="btn btn-main"
-            >
-              <MessageCircleQuestionMark size={20} aria-hidden="true" />
-              Ask the client
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              actions.setStatus(d.id, "ruled_out");
-              onNext(null);
-            }}
-            className="btn btn-second min-h-13"
-          >
-            Not part of this project
-          </button>
-        </div>
+        <button type="submit" disabled={!ready} className="btn btn-ink min-h-12">
+          Save
+        </button>
       </form>
 
-      <div className="mt-7 flex justify-between border-t border-line pt-3">
-        <button type="button" onClick={onBack} className="btn btn-quiet -ml-3">
-          <ArrowLeft size={18} aria-hidden="true" />
-          Back
-        </button>
-        <button type="button" onClick={() => onNext()} className="btn btn-quiet -mr-3">
-          Skip for now
-          <ArrowRight size={18} aria-hidden="true" />
+      <div className="mt-2 -mx-2 flex flex-wrap items-center sm:-mx-2.5">
+        {!first && (
+          <button type="button" onClick={onBack} className="btn btn-plain max-sm:px-2">
+            Back
+          </button>
+        )}
+        {!settled && !d.queuedForClient && (
+          <button type="button" onClick={onAskClient} className="btn btn-plain max-sm:px-2">
+            Ask the client
+          </button>
+        )}
+        {d.status !== "ruled_out" && (
+          <button type="button" onClick={onLeaveOut} className="btn btn-plain max-sm:px-2">
+            Leave out
+          </button>
+        )}
+        <button type="button" onClick={onSkip} className="btn btn-plain ml-auto max-sm:px-2">
+          {settled || d.status === "ruled_out" ? "Keep it" : "Skip"}
         </button>
       </div>
     </div>
+  );
+}
+
+function WhatNext({
+  at,
+  ready,
+  toAsk,
+  more,
+  onAsk,
+  onBrief,
+  onMore,
+}: {
+  at: Stop;
+  ready: boolean;
+  toAsk: number;
+  more: number;
+  onAsk: () => void;
+  onBrief: () => void;
+  onMore: () => void;
+}) {
+  const title =
+    toAsk === 0
+      ? "The brief is complete"
+      : ready
+        ? "You have enough to quote"
+        : `${count(toAsk, "question")} for your client`;
+  return (
+    <div id="what-next" className="unfold mt-6 scroll-mb-24 rounded-xl bg-ink px-5 py-5 text-paper sm:px-7 sm:py-6">
+      <h3 tabIndex={-1} className="text-[1.375rem] leading-tight font-semibold tracking-[-0.015em]">
+        {title}
+      </h3>
+      {toAsk > 0 && (
+        <p className="mt-1.5 text-soft">
+          {ready ? `${count(toAsk, "smaller question")} left. ` : ""}The message is already written.
+        </p>
+      )}
+      <div className="mt-4 flex flex-wrap gap-2.5">
+        <button type="button" onClick={toAsk > 0 ? onAsk : onBrief} className="btn btn-main">
+          {toAsk > 0 ? "Ask the client" : "Open the brief"}
+          <ArrowRight size={20} aria-hidden="true" />
+        </button>
+        {at === "must" && more > 0 && (
+          <button type="button" onClick={onMore} className="btn btn-second min-h-13">
+            Check {more} more
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Joins the lit words to the open blank, on screens wide enough for both. */
+function Wire({ rowRef, watch }: { rowRef: RefObject<HTMLLIElement | null>; watch: string | null }) {
+  const pathRef = useRef<SVGPathElement>(null);
+  const dotRef = useRef<SVGCircleElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      const path = pathRef.current;
+      const dot = dotRef.current;
+      const row = rowRef.current?.firstElementChild;
+      const marks = [...document.querySelectorAll<HTMLElement>("aside .words .mark-active")];
+      const line = marks.at(-1)?.closest("p");
+      if (!path || !dot || !row) return;
+      let d = "";
+      if (line && window.innerWidth >= 1024) {
+        // Start where the sentence ends, so the line never crosses the words.
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        const end = [...range.getClientRects()].at(-1);
+        const box = row.getBoundingClientRect();
+        const y1 = end ? end.top + end.height / 2 : 0;
+        const y2 = Math.min(Math.max(box.top + 34, 90), window.innerHeight - 30);
+        if (end && y1 > 60 && y1 < window.innerHeight && box.bottom > 90 && box.top < window.innerHeight - 40) {
+          const x1 = end.right + 10;
+          const x2 = box.left;
+          const bend = Math.max(30, (x2 - x1) / 2);
+          d = `M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
+          dot.setAttribute("cx", String(x2));
+          dot.setAttribute("cy", String(y2));
+        }
+      }
+      path.setAttribute("d", d);
+      dot.style.display = d ? "" : "none";
+    };
+    const later = () => {
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
+    later();
+    const settle = setTimeout(draw, 340);
+    window.addEventListener("scroll", later, { passive: true, capture: true });
+    window.addEventListener("resize", later);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(settle);
+      window.removeEventListener("scroll", later, { capture: true });
+      window.removeEventListener("resize", later);
+    };
+  }, [rowRef, watch]);
+  return (
+    <svg aria-hidden="true" className="pointer-events-none fixed inset-0 z-10 h-full w-full max-lg:hidden">
+      <path key={watch} ref={pathRef} pathLength={1} className="wire" fill="none" stroke="var(--accent)" strokeWidth={2.5} />
+      <circle ref={dotRef} r={5} fill="var(--accent-deep)" style={{ display: "none" }} />
+    </svg>
   );
 }

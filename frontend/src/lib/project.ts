@@ -1,7 +1,7 @@
 import { extractFindingsLocally } from "./analyzer";
 import { ingestFindingInputs } from "./rules";
 import { SampleRequest } from "./samples";
-import { Message, Project, StoredFinding } from "./schema";
+import { Choice, Message, Project, StoredFinding } from "./schema";
 import { createEmptyProject, makeId } from "./storage";
 
 export function titleFrom(text: string): string {
@@ -91,4 +91,9 @@ export function exampleProject(sample: SampleRequest): Project {
     createdAt: time,
     updatedAt: time,
   };
+}
+
+/** Undo: drops what was chosen about one topic after the given choices, and nothing else. */
+export function withoutNew(choices: Choice[], known: Set<string>, decision: string): Choice[] {
+  return choices.filter((c) => known.has(c.id) || !("decision" in c) || c.decision !== decision);
 }

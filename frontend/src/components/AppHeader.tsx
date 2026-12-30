@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, Download, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Download, Folder, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Project } from "@/lib/schema";
 import { BrandMark } from "./BrandMark";
@@ -37,23 +37,21 @@ export function AppHeader({
 }) {
   const at = STEPS.findIndex((s) => s.key === step);
   return (
-    <header className="br-no-print sticky top-0 z-40 border-b border-line bg-bg">
-      <div className="mx-auto grid max-w-[1200px] grid-cols-[auto_1fr] items-center gap-x-4 px-4 py-2 sm:px-6 md:grid-cols-[1fr_auto_1fr]">
+    <header className="br-no-print sticky top-0 z-40 border-b border-line bg-[var(--bg-rail)]">
+      <div className="mx-auto flex h-[51px] max-w-[1400px] items-stretch gap-[min(0.5rem,2vw)] px-3 sm:gap-[min(1.5rem,2.5vw)] sm:px-6">
         <button
           type="button"
           onClick={() => onGo("start")}
-          className="inline-flex min-h-11 items-center gap-2.5 justify-self-start font-display text-lead font-bold"
+          aria-label="BriefReady, start page"
+          className="inline-flex shrink-0 items-center gap-2 px-1 text-[length:min(1.0625rem,2.7vw)] font-semibold tracking-[-0.02em]"
         >
-          <BrandMark />
-          BriefReady
+          <BrandMark className="h-6 w-6" />
+          <span className="hidden sm:inline">BriefReady</span>
         </button>
 
-        <nav
-          aria-label="Steps"
-          className="order-last col-span-full -mx-1 md:order-none md:col-span-1 md:mx-0"
-        >
-          <ol className="grid grid-cols-4 gap-1 md:flex">
-            {STEPS.map((s, i) => {
+        <nav aria-label="Steps" className="shrink-0">
+          <ol className="relative grid h-full grid-cols-4">
+            {STEPS.map((s) => {
               const open = s.key === "start" || project !== null;
               const current = s.key === step;
               return (
@@ -63,35 +61,28 @@ export function AppHeader({
                     disabled={!open}
                     aria-current={current ? "step" : undefined}
                     onClick={() => onGo(s.key)}
-                    className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-1.5 text-note font-medium md:px-4 ${
+                    className={`h-full w-full px-[min(0.5rem,1.8vw)] text-[length:min(0.9375rem,4vw)] font-medium whitespace-nowrap transition-colors sm:px-[min(1.25rem,2.4vw)] sm:text-[length:min(0.9375rem,2.4vw)] ${
                       current
-                        ? "bg-raised text-text"
+                        ? "text-text"
                         : open
-                          ? "text-soft hover:bg-panel hover:text-text"
-                          : "cursor-not-allowed text-dim"
+                          ? "text-dim hover:text-text"
+                          : "cursor-not-allowed text-[#777980]"
                     }`}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[0.8125rem] font-bold ${
-                        current
-                          ? "bg-accent text-on-accent"
-                          : i < at
-                            ? "bg-ok-bg text-ok"
-                            : "bg-panel text-dim"
-                      }`}
-                    >
-                      {i < at ? <Check size={14} strokeWidth={3} /> : i + 1}
-                    </span>
                     {s.label}
                   </button>
                 </li>
               );
             })}
+            <li
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 left-0 h-[3px] w-1/4 bg-accent transition-transform duration-300 ease-[var(--ease-in-out)]"
+              style={{ transform: `translateX(${at * 100}%)` }}
+            />
           </ol>
         </nav>
 
-        {projects.length > 0 ? (
+        {projects.length > 0 && (
           <ProjectMenu
             project={project}
             projects={projects}
@@ -101,8 +92,6 @@ export function AppHeader({
             onSaveFile={onSaveFile}
             onDelete={onDelete}
           />
-        ) : (
-          <span />
         )}
       </div>
     </header>
@@ -156,24 +145,26 @@ function ProjectMenu({
     "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-raised-hover";
 
   return (
-    <div ref={rootRef} className="relative min-w-0 justify-self-end">
+    <div ref={rootRef} className="relative ml-auto flex min-w-0 items-center">
       <button
         ref={buttonRef}
         type="button"
         aria-expanded={open}
         aria-controls="project-menu"
         onClick={() => setOpen((o) => !o)}
-        className="btn btn-quiet max-w-full"
+        aria-label={project ? `Projects. Open now: ${project.title}` : "Projects"}
+        className="btn btn-quiet max-w-full min-h-11 min-w-0 text-note max-sm:gap-1 max-sm:px-[min(0.625rem,2vw)]"
       >
-        <span className="max-w-[9rem] truncate sm:max-w-[13rem]">
-          {project?.title ?? "My projects"}
+        <Folder size={19} aria-hidden="true" className="sm:hidden" />
+        <span className="hidden max-w-[16rem] min-w-0 truncate sm:block">
+          {project?.title ?? "Your projects"}
         </span>
-        <ChevronDown size={18} aria-hidden="true" />
+        <ChevronDown size={17} className="shrink-0" aria-hidden="true" />
       </button>
       {open && (
         <div
           id="project-menu"
-          className="enter absolute right-0 z-50 mt-2 w-[min(21rem,calc(100vw-2rem))] rounded-2xl border border-line-strong bg-raised p-2 shadow-xl"
+          className="unfold absolute top-full right-0 z-50 mt-1.5 w-[min(21rem,calc(100vw-2rem))] rounded-xl border border-[var(--border-strong)] bg-raised p-2 shadow-xl"
         >
           <button type="button" className={`${row} font-semibold`} onClick={act(onNew)}>
             <Plus size={19} aria-hidden="true" />
