@@ -15,7 +15,7 @@ export function QuestionsPanel({
   onOpenClientLink?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const message = formatQuestionsForClient(derived);
+  const message = formatQuestionsForClient(derived.topQuestions);
 
   async function handleCopy() {
     try {

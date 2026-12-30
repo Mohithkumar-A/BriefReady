@@ -5,8 +5,8 @@ import {
 } from "./decisions";
 import {
   evaluateSingleFinding,
-  extractComparableValue,
   extractVagueHighlights,
+  valuesDisagree,
 } from "./rules";
 import {
   ChecklistItem,
@@ -22,12 +22,15 @@ import {
   StoredFinding,
 } from "./schema";
 import { getSketchTraitMeta } from "./sketches";
+import { distinctPhrases, joinPhrases } from "./text";
 
 interface DecisionMeta {
   id: string;
   title: string;
   priority: "high" | "medium" | "low";
   question: string;
+  why: string;
+  quickAnswers: string[];
   isCustom: boolean;
   isFollowUp: boolean;
   triggeredBy?: string;
@@ -44,75 +47,166 @@ function areDatesSemanticallyColliding(
   return (earlyRe.test(la) && lateRe.test(lb)) || (lateRe.test(la) && earlyRe.test(lb));
 }
 
+type ResolveChoice = Extract<Choice, { type: "resolve_conflict" }>;
+type StatusChoice = Extract<Choice, { type: "set_status" }>;
+type ConfirmChoice = Extract<Choice, { type: "client_confirm_answer" }>;
+type EditChoice = Extract<Choice, { type: "edit_brief_line" }>;
+
+/** The newest answer a person gave for one decision, in their own words. */
+interface PersonAnswer {
+  choiceId: string;
+  status: "confirmed" | "unclear" | "ruled_out";
+  text: string;
+  source: SourceAttribution;
+  note?: string;
+  createdAt: string;
+}
+
+const ANSWER_ID = "answer:";
+
+function latestPersonAnswer(
+  project: Project,
+  decisionId: string,
+  hadStatement: boolean,
+  supersededIds: Set<string>
+): PersonAnswer | null {
+  let latest: PersonAnswer | null = null;
+  for (const c of project.choices) {
+    if (
+      (c.type !== "set_status" &&
+        c.type !== "client_confirm_answer" &&
+        c.type !== "edit_brief_line") ||
+      c.decision !== decisionId ||
+      supersededIds.has(ANSWER_ID + c.id)
+    ) {
+      continue;
+    }
+    latest = toPersonAnswer(c, hadStatement);
+  }
+  return latest;
+}
+
+function toPersonAnswer(
+  c: StatusChoice | ConfirmChoice | EditChoice,
+  hadStatement: boolean
+): PersonAnswer | null {
+  if (c.type === "client_confirm_answer") {
+    return {
+      choiceId: c.id,
+      status: "confirmed",
+      text: c.answerText.trim(),
+      source: "Confirmed by the client",
+      createdAt: c.createdAt,
+    };
+  }
+  if (c.type === "edit_brief_line") {
+    // Clearing a line takes the person's answer away again.
+    if (!c.text.trim()) return null;
+    return {
+      choiceId: c.id,
+      status: "confirmed",
+      text: c.text.trim(),
+      source: hadStatement ? "Edited by you" : "Added by you",
+      createdAt: c.createdAt,
+    };
+  }
+  return {
+    choiceId: c.id,
+    status: c.status,
+    text: c.value?.trim() ?? "",
+    source: c.actor === "client" ? "Confirmed by the client" : "Added by you",
+    note: c.note,
+    createdAt: c.createdAt,
+  };
+}
+
+/** Lets an answer be compared with a later message, like any other statement. */
+function answerAsFinding(decision: string, answer: PersonAnswer): StoredFinding {
+  return {
+    id: ANSWER_ID + answer.choiceId,
+    messageId: "",
+    line: 1,
+    quote: answer.text,
+    startOffset: 0,
+    endOffset: answer.text.length,
+    decision,
+    reading: "stated",
+    displayLabel: answer.text,
+    labelSanitized: false,
+    origin: answer.source === "Confirmed by the client" ? "client" : "manual",
+    createdAt: answer.createdAt,
+  };
+}
+
+export function isAnswerFinding(finding: StoredFinding): boolean {
+  return finding.id.startsWith(ANSWER_ID);
+}
+
+function resolutionFor(
+  project: Project,
+  decisionId: string,
+  a: StoredFinding,
+  b: StoredFinding
+): ResolveChoice | undefined {
+  return project.choices
+    .filter((c): c is ResolveChoice => {
+      if (c.type !== "resolve_conflict" || c.decision !== decisionId) return false;
+      const ids = c.findingIds ?? [c.keepFindingId, c.supersededFindingId];
+      if (ids[0] && ids[1]) return ids.includes(a.id) && ids.includes(b.id);
+      // Saved by an earlier version without saying which pair it was about.
+      return c.createdAt >= a.createdAt && c.createdAt >= b.createdAt;
+    })
+    .at(-1);
+}
+
+/**
+ * Finds the disagreement to show for a decision: the first open one, or the
+ * most recent settled one. A person's answer settles every older statement.
+ */
 function detectConflicts(
   decision: DecisionMeta,
-  activeEvaluated: EvaluatedFinding[],
+  active: EvaluatedFinding[],
+  answer: PersonAnswer | null,
   project: Project
 ): ConflictRecord | null {
-  if (activeEvaluated.length < 2) return null;
-
-  const nonDiscarded = activeEvaluated.filter(
-    (e) => e.outcome !== "discarded" && e.outcome !== "ruled_out"
-  );
-  if (nonDiscarded.length < 2) return null;
-
-  // Check explicit human resolution for this decision
-  const resolutions = project.choices.filter(
-    (c): c is Extract<Choice, { type: "resolve_conflict" }> =>
-      c.type === "resolve_conflict" && c.decision === decision.id
-  );
-  const latestResolution = resolutions[resolutions.length - 1];
-
-  // Check numeric / value pairs first
-  for (let i = 0; i < nonDiscarded.length; i++) {
-    for (let j = i + 1; j < nonDiscarded.length; j++) {
-      const fA = nonDiscarded[i].finding;
-      const fB = nonDiscarded[j].finding;
-      if (fA.quote.toLowerCase() === fB.quote.toLowerCase()) continue;
-
-      const valA = extractComparableValue(decision.id, fA.quote);
-      const valB = extractComparableValue(decision.id, fB.quote);
-
-      let kind: "numeric" | "semantic" | null = null;
-      let summary = "";
-
-      if (valA && valB && valA.value !== valB.value) {
-        kind = "numeric";
-        summary = `Two different values for ${decision.title.toLowerCase()}: "${valA.value}" vs "${valB.value}".`;
-      } else if (
-        decision.id === "deadline" &&
-        areDatesSemanticallyColliding(fA, fB)
-      ) {
-        kind = "semantic";
-        summary = `Timing pulls in two directions: "${fA.quote}" vs "${fB.quote}".`;
-      }
-
-      if (kind) {
-        const isSameResolution =
-          latestResolution &&
-          ((latestResolution.keepFindingId === fA.id &&
-            latestResolution.supersededFindingId === fB.id) ||
-            (latestResolution.keepFindingId === fB.id &&
-              latestResolution.supersededFindingId === fA.id) ||
-            latestResolution.resolution === "keep_tbc");
-
-        return {
-          id: `conflict:${decision.id}:${fA.id}:${fB.id}`,
-          decision: decision.id,
-          decisionTitle: decision.title,
-          kind,
-          findingA: fA,
-          findingB: fB,
-          summary,
-          resolved: Boolean(isSameResolution),
-          resolution: isSameResolution ? latestResolution.resolution : undefined,
-          resolutionNote: isSameResolution ? latestResolution.note : undefined,
-        };
-      }
-    }
+  const statements = active
+    .filter((e) => e.outcome !== "discarded" && e.outcome !== "ruled_out")
+    .map((e) => e.finding)
+    .filter((f) => !answer || f.createdAt > answer.createdAt);
+  if (answer?.status === "confirmed" && answer.text) {
+    statements.unshift(answerAsFinding(decision.id, answer));
   }
 
-  return null;
+  let settled: ConflictRecord | null = null;
+  for (let i = 0; i < statements.length; i++) {
+    for (let j = i + 1; j < statements.length; j++) {
+      const a = statements[i];
+      const b = statements[j];
+      if (a.quote.toLowerCase() === b.quote.toLowerCase()) continue;
+
+      const numeric = valuesDisagree(decision.id, a.quote, b.quote);
+      const timing =
+        decision.id === "deadline" && areDatesSemanticallyColliding(a, b);
+      if (!numeric && !timing) continue;
+
+      const resolution = resolutionFor(project, decision.id, a, b);
+      const record: ConflictRecord = {
+        id: `conflict:${decision.id}:${a.id}:${b.id}`,
+        decision: decision.id,
+        decisionTitle: decision.title,
+        kind: numeric ? "numeric" : "semantic",
+        findingA: a,
+        findingB: b,
+        summary: `There are two different answers: "${a.quote}" and "${b.quote}".`,
+        resolved: Boolean(resolution),
+        resolution: resolution?.resolution,
+        resolutionNote: resolution?.note,
+      };
+      if (!resolution) return record;
+      settled = record;
+    }
+  }
+  return settled;
 }
 
 /**
@@ -164,7 +258,7 @@ export function deriveProject(project: Project): DerivedProject {
     .map((m) => m.rawText.toLowerCase())
     .join("\n");
   const bookingTriggered =
-    /\b(booking|appointment|appointments|book\s+a\s+slot|reserve)\b/.test(
+    /\b(booking|appointments?|book\s+a\s+(?:slot|table|visit)|reservations?)\b/.test(
       allRawLower
     ) &&
     !activeAll.some(
@@ -173,9 +267,10 @@ export function deriveProject(project: Project): DerivedProject {
         e.outcome === "ruled_out" &&
         /\bbooking\b/i.test(e.finding.quote)
     );
-  const shopTriggered = /\b(online\s+store|e-?commerce|shop|checkout|cart|store)\b/.test(
-    allRawLower
-  );
+  const shopTriggered =
+    /\b(online\s+(?:store|shop)|e-?commerce|checkout|shopping\s+cart|sell(?:ing)?\s+(?:\w+\s+){0,3}online)\b/.test(
+      allRawLower
+    );
 
   const decisionList: DecisionMeta[] = [];
   for (const def of FIXED_DECISIONS) {
@@ -188,6 +283,8 @@ export function deriveProject(project: Project): DerivedProject {
       title: def.title,
       priority: getEffectivePriority(def, project.isDesignWork),
       question: def.question,
+      why: def.why,
+      quickAnswers: def.quickAnswers ?? [],
       isCustom: false,
       isFollowUp: Boolean(def.isFollowUp),
       triggeredBy: def.triggeredBy,
@@ -199,6 +296,8 @@ export function deriveProject(project: Project): DerivedProject {
       title: custom.title,
       priority: custom.priority,
       question: custom.question,
+      why: "You added this one.",
+      quickAnswers: [],
       isCustom: true,
       isFollowUp: false,
     });
@@ -206,6 +305,9 @@ export function deriveProject(project: Project): DerivedProject {
 
   // Sort by priority (High -> Medium -> Low), keeping defined order within tier
   decisionList.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
+
+  const deadlineAnswer = latestPersonAnswer(project, "deadline", false, supersededIds);
+  const contentAnswer = latestPersonAnswer(project, "content_owner", false, supersededIds);
 
   // Also check cross-decision timing contradiction (deadline vs content_owner)
   const crossDateConflict = (() => {
@@ -217,32 +319,29 @@ export function deriveProject(project: Project): DerivedProject {
     );
     for (const d of dFindings) {
       for (const c of cFindings) {
-        if (areDatesSemanticallyColliding(d.finding, c.finding)) {
-          const resolutions = project.choices.filter(
-            (ch): ch is Extract<Choice, { type: "resolve_conflict" }> =>
-              ch.type === "resolve_conflict" && ch.decision === "deadline"
-          );
-          const latest = resolutions[resolutions.length - 1];
-          const resolved =
-            Boolean(latest) &&
-            ((latest.keepFindingId === d.finding.id &&
-              latest.supersededFindingId === c.finding.id) ||
-              (latest.keepFindingId === c.finding.id &&
-                latest.supersededFindingId === d.finding.id) ||
-              latest.resolution === "keep_tbc");
-          return {
-            id: `conflict:deadline_content:${d.finding.id}:${c.finding.id}`,
-            decision: "deadline",
-            decisionTitle: "Deadline vs. content arrival",
-            kind: "semantic" as const,
-            findingA: d.finding,
-            findingB: c.finding,
-            summary: `Launch target "${d.finding.quote}" collides with "${c.finding.quote}".`,
-            resolved,
-            resolution: resolved ? latest?.resolution : undefined,
-            resolutionNote: resolved ? latest?.note : undefined,
-          };
-        }
+        if (!areDatesSemanticallyColliding(d.finding, c.finding)) continue;
+        // An answer about either topic, given afterwards, settles the clash.
+        const answered = [deadlineAnswer, contentAnswer].some(
+          (x) =>
+            x &&
+            x.status !== "unclear" &&
+            x.createdAt >= d.finding.createdAt &&
+            x.createdAt >= c.finding.createdAt
+        );
+        if (answered) continue;
+        const resolution = resolutionFor(project, "deadline", d.finding, c.finding);
+        return {
+          id: `conflict:deadline_content:${d.finding.id}:${c.finding.id}`,
+          decision: "deadline",
+          decisionTitle: "Deadline and content",
+          kind: "semantic" as const,
+          findingA: d.finding,
+          findingB: c.finding,
+          summary: `"${d.finding.quote}" does not fit with "${c.finding.quote}".`,
+          resolved: Boolean(resolution),
+          resolution: resolution?.resolution,
+          resolutionNote: resolution?.note,
+        };
       }
     }
     return null;
@@ -259,8 +358,15 @@ export function deriveProject(project: Project): DerivedProject {
       (e) => !e.removed && !e.superseded && e.outcome !== "discarded"
     );
 
-    let conflict = detectConflicts(meta, active, project);
-    if (!conflict && meta.id === "deadline" && crossDateConflict) {
+    const answer = latestPersonAnswer(
+      project,
+      meta.id,
+      active.some((e) => e.outcome === "confirmed"),
+      supersededIds
+    );
+
+    let conflict = detectConflicts(meta, active, answer, project);
+    if ((!conflict || conflict.resolved) && meta.id === "deadline" && crossDateConflict) {
       conflict = crossDateConflict;
     }
 
@@ -292,118 +398,87 @@ export function deriveProject(project: Project): DerivedProject {
       (e) => !e.removed && !e.superseded && e.outcome !== "discarded"
     );
 
-    // Check explicit human choices for this decision (latest wins for explicit human decisions)
-    const manualStatuses = project.choices.filter(
-      (c): c is Extract<Choice, { type: "set_status" }> =>
-        c.type === "set_status" && c.decision === meta.id
-    );
-    const latestManual = manualStatuses[manualStatuses.length - 1];
-
-    const clientConfirms = project.choices.filter(
-      (c): c is Extract<Choice, { type: "client_confirm_answer" }> =>
-        c.type === "client_confirm_answer" && c.decision === meta.id
-    );
-    const latestClientConfirm = clientConfirms[clientConfirms.length - 1];
-
-    const edits = project.choices.filter(
-      (c): c is Extract<Choice, { type: "edit_brief_line" }> =>
-        c.type === "edit_brief_line" && c.decision === meta.id
-    );
-    const latestEdit = edits[edits.length - 1];
+    const byOutcome = (outcome: EvaluatedFinding["outcome"]) =>
+      activeAnnotated.filter((e) => e.outcome === outcome);
+    const confirmedFindings = byOutcome("confirmed");
+    const unclearFindings = byOutcome("unclear");
+    const ruledOutFindings = byOutcome("ruled_out");
 
     let status: EffectiveStatus = "missing";
     let sourceBadge: SourceAttribution | null = null;
     let briefLine = "To be confirmed";
-    let originalQuote: string | null = null;
-    let reasonSummary = "Not mentioned in the request.";
+    let quotes: string[] = [];
+    let reasonSummary = "The message does not mention this.";
+    let answeredByPerson = false;
 
-    const firstConfirmedFinding = activeAnnotated.find(
-      (e) => e.outcome === "confirmed"
-    );
-    const firstRuledOutFinding = activeAnnotated.find(
-      (e) => e.outcome === "ruled_out"
-    );
-    const firstUnclearFinding = activeAnnotated.find(
-      (e) => e.outcome === "unclear"
-    );
-
-    // Base status from deterministic rules
     if (conflict && !conflict.resolved) {
       status = "unclear";
       sourceBadge = "Quoted from the request";
-      originalQuote = `"${conflict.findingA.quote}" vs "${conflict.findingB.quote}"`;
-      briefLine = "To be confirmed (conflict open)";
+      quotes = [conflict.findingA.quote, conflict.findingB.quote];
       reasonSummary = conflict.summary;
-    } else if (latestClientConfirm) {
-      status = "confirmed";
-      sourceBadge = "Confirmed by the client";
-      briefLine = latestClientConfirm.answerText;
-      originalQuote = firstConfirmedFinding?.finding.quote ?? firstUnclearFinding?.finding.quote ?? null;
-      reasonSummary = "Confirmed via client read-back.";
-    } else if (latestManual) {
-      status = latestManual.status;
-      sourceBadge =
-        latestManual.actor === "client"
-          ? "Confirmed by the client"
-          : "Added by you";
-      briefLine =
-        latestManual.value?.trim() ||
-        firstConfirmedFinding?.finding.displayLabel ||
-        firstRuledOutFinding?.finding.displayLabel ||
-        firstUnclearFinding?.finding.displayLabel ||
-        (latestManual.status === "unclear" ? "To be confirmed" : "Set manually");
-      originalQuote =
-        firstConfirmedFinding?.finding.quote ??
-        firstUnclearFinding?.finding.quote ??
-        firstRuledOutFinding?.finding.quote ??
-        null;
+    } else if (answer) {
+      answeredByPerson = true;
+      status = answer.status;
+      sourceBadge = answer.source;
+      quotes = [...confirmedFindings, ...unclearFindings, ...ruledOutFindings].map(
+        (e) => e.finding.quote
+      );
+      if (answer.status !== "unclear") {
+        briefLine =
+          answer.text ||
+          joinPhrases(
+            [...confirmedFindings, ...unclearFindings].map((e) => e.finding.displayLabel)
+          ) ||
+          meta.title;
+      }
       reasonSummary =
-        latestManual.note ||
-        (latestManual.actor === "client"
-          ? "Confirmed by the client."
-          : "Set manually by you.");
+        answer.note ||
+        (answer.source === "Confirmed by the client"
+          ? "The client confirmed this."
+          : "You answered this.");
     } else if (conflict?.resolved && conflict.resolution === "keep_tbc") {
       status = "unclear";
       sourceBadge = "Added by you";
-      originalQuote = `"${conflict.findingA.quote}" vs "${conflict.findingB.quote}"`;
-      briefLine = "To be confirmed";
-      reasonSummary = "Conflict kept open as To be confirmed.";
-    } else if (firstConfirmedFinding) {
+      quotes = [conflict.findingA.quote, conflict.findingB.quote];
+      reasonSummary = "You left this open for the client.";
+    } else if (confirmedFindings.length > 0) {
       status = "confirmed";
-      sourceBadge =
-        firstConfirmedFinding.finding.origin === "manual"
-          ? "Added by you"
-          : firstConfirmedFinding.finding.origin === "client"
-            ? "Confirmed by the client"
-            : "Quoted from the request";
-      originalQuote = firstConfirmedFinding.finding.quote;
-      briefLine = firstConfirmedFinding.finding.displayLabel;
-      reasonSummary = firstConfirmedFinding.ruleReason;
-    } else if (firstUnclearFinding) {
+      const origins = new Set(confirmedFindings.map((e) => e.finding.origin));
+      sourceBadge = origins.has("ai")
+        ? "Quoted from the request"
+        : origins.has("client")
+          ? "Confirmed by the client"
+          : "Added by you";
+      quotes = confirmedFindings.map((e) => e.finding.quote);
+      briefLine = joinPhrases(confirmedFindings.map((e) => e.finding.displayLabel));
+      reasonSummary = confirmedFindings[0].ruleReason;
+    } else if (unclearFindings.length > 0) {
       status = "unclear";
       sourceBadge = "Quoted from the request";
-      originalQuote = firstUnclearFinding.finding.quote;
-      briefLine = "To be confirmed";
-      reasonSummary = firstUnclearFinding.ruleReason;
-    } else if (firstRuledOutFinding) {
+      quotes = unclearFindings.map((e) => e.finding.quote);
+      reasonSummary = unclearFindings[0].ruleReason;
+    } else if (ruledOutFindings.length > 0) {
       status = "ruled_out";
       sourceBadge = "Quoted from the request";
-      originalQuote = firstRuledOutFinding.finding.quote;
-      briefLine = `Ruled out: ${firstRuledOutFinding.finding.displayLabel}`;
-      reasonSummary = firstRuledOutFinding.ruleReason;
+      quotes = ruledOutFindings.map((e) => e.finding.quote);
+      briefLine = joinPhrases(ruledOutFindings.map((e) => e.finding.displayLabel));
+      reasonSummary = ruledOutFindings[0].ruleReason;
     }
 
-    // Apply inline brief edit if present — keeps original quote beside it!
-    let editedText: string | null = null;
-    if (latestEdit) {
-      editedText = latestEdit.text;
-      briefLine = latestEdit.text;
-      sourceBadge = "Edited by you";
-    }
+    quotes = distinctPhrases(quotes);
+    const queuedForClient =
+      project.choices
+        .filter(
+          (c): c is Extract<Choice, { type: "ask_client" }> =>
+            c.type === "ask_client" && c.decision === meta.id
+        )
+        .at(-1)?.include ?? false;
 
     decisions.push({
       id: meta.id,
       title: meta.title,
+      why: meta.why,
+      quickAnswers: meta.quickAnswers,
       priority: meta.priority,
       isCustom: meta.isCustom,
       isFollowUp: meta.isFollowUp,
@@ -414,8 +489,18 @@ export function deriveProject(project: Project): DerivedProject {
       findings: annotatedFindings,
       activeFindings: activeAnnotated,
       briefLine,
-      editedText,
-      originalQuote,
+      editedText:
+        answeredByPerson && status === "confirmed" && answer?.text ? answer.text : null,
+      originalQuote: quotes[0] ?? null,
+      quotes,
+      alsoUnclear:
+        status === "confirmed" && !answeredByPerson
+          ? distinctPhrases(unclearFindings.map((e) => e.finding.quote)).filter(
+              (q) => !quotes.some((k) => k.toLowerCase() === q.toLowerCase())
+            )
+          : [],
+      answeredByPerson,
+      queuedForClient,
       conflict,
       reasonSummary,
     });
@@ -461,17 +546,17 @@ export function deriveProject(project: Project): DerivedProject {
       return sRank(a) - sRank(b);
     });
 
-  const topQuestions = openForQuestions.slice(0, 5).map((d) => {
+  const toQuestion = (d: DecisionView) => {
     let q = d.preparedQuestion;
     let basis = "Missing";
     if (d.conflict && !d.conflict.resolved) {
-      q = `You mentioned "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". Which one applies?`;
+      q = `You mentioned both "${d.conflict.findingA.quote}" and "${d.conflict.findingB.quote}". Which one is right?`;
       basis = "Conflict";
     } else if (d.status === "unclear" && d.originalQuote) {
       if (d.id === "deadline") {
-        q = `You said "${d.originalQuote}". What exact date do you need this by?`;
+        q = `You said "${d.originalQuote}". What date do you need this ready by?`;
       } else if (d.id === "look_and_feel") {
-        q = `You said "${d.originalQuote}". What should it look like, or can you share one example?`;
+        q = `You said "${d.originalQuote}". Can you share a website or design that looks right to you?`;
       } else {
         q = `You mentioned "${d.originalQuote}". ${d.preparedQuestion}`;
       }
@@ -484,9 +569,16 @@ export function deriveProject(project: Project): DerivedProject {
       question: q,
       basis,
     };
-  });
+  };
+  const openQuestions = openForQuestions.map(toQuestion);
+  // Questions the freelancer chose come first; otherwise the most important five.
+  const chosen = openQuestions.filter((q) =>
+    decisions.some((d) => d.id === q.decision && d.queuedForClient)
+  );
+  const topQuestions = (chosen.length > 0 ? chosen : openQuestions).slice(0, 5);
 
-  // Exclusions block: STRICTLY only items the client explicitly ruled out
+  // Out of scope: only what the client turned down or the freelancer ruled out.
+  // Silence is never an exclusion.
   const exclusions: DerivedProject["exclusions"] = [];
   for (const e of activeAll) {
     if (e.outcome === "ruled_out") {
@@ -498,8 +590,21 @@ export function deriveProject(project: Project): DerivedProject {
         quote: e.finding.quote,
         line: e.finding.line,
         messageLabel: msg?.label ?? "Request",
+        byYou: e.finding.origin === "manual",
       });
     }
+  }
+  for (const d of decisions) {
+    if (d.status !== "ruled_out" || !d.answeredByPerson) continue;
+    if (exclusions.some((x) => x.decision === d.id)) continue;
+    exclusions.push({
+      decision: d.id,
+      title: d.title,
+      quote: d.briefLine === d.title ? "" : d.briefLine,
+      line: 0,
+      messageLabel: "Ruled out by you",
+      byYou: true,
+    });
   }
 
   // Meaningful tech-freelancer Deliverables Checklist (tangible handover items only —
@@ -538,8 +643,8 @@ export function deriveProject(project: Project): DerivedProject {
     pushCheck(
       "dec:deliverable",
       deliv.status === "confirmed"
-        ? `Build and deploy: ${deliv.briefLine}`
-        : "Core deliverable — To be confirmed",
+        ? `Build and deliver: ${deliv.briefLine}`
+        : "What is being made — To be confirmed",
       deliv.status,
       deliv.sourceBadge ?? "Not mentioned yet"
     );
@@ -565,7 +670,17 @@ export function deriveProject(project: Project): DerivedProject {
       (ef) => ef.outcome === "confirmed"
     );
     if (feat.editedText) {
-      pushCheck("dec:features", feat.editedText, "confirmed", "Edited by you");
+      const items = feat.editedText
+        .split(/\s*(?:,|;|\n|\s+and\s+)\s*/)
+        .filter(Boolean);
+      items.forEach((label, i) =>
+        pushCheck(
+          i === 0 ? "dec:features" : `dec:features:${label.toLowerCase()}`,
+          label,
+          "confirmed",
+          feat.sourceBadge ?? "Edited by you"
+        )
+      );
     } else if (confirmedFeatureFindings.length > 0) {
       const seen = new Set<string>();
       for (const ef of confirmedFeatureFindings) {
@@ -687,6 +802,7 @@ export function deriveProject(project: Project): DerivedProject {
     readinessLabel,
     readinessBlockers,
     topQuestions,
+    openQuestions,
     exclusions,
     checklist,
     vagueHighlights,

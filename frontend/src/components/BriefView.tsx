@@ -17,55 +17,8 @@ import {
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
 import { formatBriefMarkdown } from "@/lib/format";
+import { htmlToMarkdown, sanitizeHtml } from "@/lib/html";
 import { BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
-
-const ALLOWED_TAGS = new Set([
-  "B",
-  "STRONG",
-  "I",
-  "EM",
-  "U",
-  "UL",
-  "OL",
-  "LI",
-  "P",
-  "BR",
-  "DIV",
-]);
-
-function sanitizeHtml(input: string): string {
-  if (typeof window === "undefined") return input;
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(`<div>${input}</div>`, "text/html");
-  const root = doc.body.firstChild as HTMLElement | null;
-  if (!root) return "";
-
-  function clean(node: Node) {
-    const children = Array.from(node.childNodes);
-    for (const child of children) {
-      if (child.nodeType === Node.ELEMENT_NODE) {
-        const el = child as HTMLElement;
-        if (!ALLOWED_TAGS.has(el.tagName)) {
-          node.replaceChild(doc.createTextNode(el.textContent ?? ""), el);
-          continue;
-        }
-        while (el.attributes.length > 0) {
-          el.removeAttribute(el.attributes[0].name);
-        }
-        clean(el);
-      }
-    }
-  }
-  clean(root);
-  return root.innerHTML;
-}
-
-function stripHtml(html: string): string {
-  if (typeof window === "undefined") return html.replace(/<[^>]+>/g, " ");
-  const div = document.createElement("div");
-  div.innerHTML = html;
-  return div.textContent ?? "";
-}
 
 function RichEditable({
   html,
@@ -338,7 +291,7 @@ export function BriefView({
   }
 
   async function handleCopyBrief() {
-    const summaryPlain = stripHtml(project.briefSummary ?? "").trim();
+    const summaryPlain = htmlToMarkdown(project.briefSummary ?? "");
     const md = formatBriefMarkdown(
       {
         ...project,
@@ -347,7 +300,7 @@ export function BriefView({
         briefSummary: summaryPlain || undefined,
         briefSections: customSections.map((s) => ({
           ...s,
-          body: stripHtml(s.body).trim(),
+          body: htmlToMarkdown(s.body).trim(),
         })),
       },
       derived
@@ -742,7 +695,7 @@ export function BriefView({
                     <span className="font-medium" style={{ color: "var(--doc-text)" }}>
                       {ex.title}:
                     </span>{" "}
-                    excluded based on &ldquo;{ex.quote}&rdquo; (line {ex.line})
+                    {ex.quote ? <>&ldquo;{ex.quote}&rdquo; is not included</> : "not included"}
                   </li>
                 ))}
               </ul>

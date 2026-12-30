@@ -7,6 +7,10 @@ export interface DecisionDefinition {
   designPriority?: Priority;
   question: string;
   briefFallback: string;
+  /** Plain reason shown beside the question, so newcomers know why it matters. */
+  why: string;
+  /** One-tap answers; people can edit them before saving. */
+  quickAnswers?: string[];
   isFollowUp?: boolean;
   triggeredBy?: string;
 }
@@ -16,29 +20,36 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     id: "deliverable",
     title: "What is being made",
     priority: "high",
-    question: "What exactly are we building (website, web app, landing page, or redesign)?",
+    question: "What exactly should we make: a website, an app, a logo, or something else?",
     briefFallback: "To be confirmed",
+    why: "Everything else in the quote depends on this.",
+    quickAnswers: ["A new website", "A redesign of my current site", "A mobile app", "A logo"],
   },
   {
     id: "pages",
     title: "Pages or parts",
     priority: "high",
-    question: "Which pages or sections do you need?",
+    question: "Which pages or parts do you need?",
     briefFallback: "To be confirmed",
+    why: "More pages means more work, so this changes the price.",
+    quickAnswers: ["A single page", "Home, About, Services and Contact"],
   },
   {
     id: "features",
     title: "Features",
     priority: "high",
-    question: "What should visitors be able to do, such as contact you, book, or pay?",
+    question: "What should people be able to do with it, such as contact you, book, or pay?",
     briefFallback: "To be confirmed",
+    why: "Each feature adds time and cost.",
+    quickAnswers: ["A contact form", "Online booking", "Online payments", "Nothing special, just information"],
   },
   {
     id: "deadline",
     title: "Deadline",
     priority: "high",
-    question: "What date do you need this live by?",
+    question: "What date do you need this ready by?",
     briefFallback: "To be confirmed",
+    why: "You need a real date before you can promise one.",
   },
   {
     id: "content_owner",
@@ -46,6 +57,8 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "Who will provide the text and images, and by when?",
     briefFallback: "To be confirmed",
+    why: "Late text and photos are a common cause of delay.",
+    quickAnswers: ["I will send all text and photos", "Please write the text for me", "I have photos but need help with the text"],
   },
   {
     id: "definition_of_done",
@@ -53,6 +66,8 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     question: "What must be working for you to call this project finished?",
     briefFallback: "To be confirmed",
+    why: "This stops a finished job from growing.",
+    quickAnswers: ["When it is live and works on phones", "When I have approved every page"],
   },
   {
     id: "goal_audience",
@@ -60,14 +75,16 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "medium",
     question: "Who is the main audience, and what action matters most when they visit?",
     briefFallback: "To be confirmed",
+    why: "It decides what the work should lead people to do.",
   },
   {
     id: "look_and_feel",
     title: "Look and feel",
     priority: "medium",
     designPriority: "high",
-    question: "What should it feel like visually, or which traits do you want to keep or avoid?",
+    question: "How should it look and feel? A website or design you like is a great example.",
     briefFallback: "To be confirmed",
+    why: "Words like modern mean different things to different people.",
   },
   {
     id: "budget",
@@ -75,6 +92,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "medium",
     question: "What budget range are you working within?",
     briefFallback: "To be confirmed",
+    why: "It tells you what is realistic to offer.",
   },
   {
     id: "hosting_accounts",
@@ -82,29 +100,37 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "medium",
     question: "Do you already have a domain and hosting, or should we set those up?",
     briefFallback: "To be confirmed",
+    why: "Setting these up takes time and may cost extra.",
+    quickAnswers: ["I already have both", "I have a web address but no hosting", "Please set these up for me"],
   },
   {
     id: "approver",
     title: "Who approves",
     priority: "medium",
-    question: "Who has the final say to review and approve milestones?",
+    question: "Who has the final say and approves the work?",
     briefFallback: "To be confirmed",
+    why: "One clear yes saves rounds of changes.",
+    quickAnswers: ["I will approve it", "My business partner and I together"],
   },
   {
     id: "post_launch_support",
     title: "Support after launch",
     priority: "low",
-    question: "Do you need ongoing edits, maintenance, or handover training after launch?",
+    question: "After it is finished, do you need ongoing changes, upkeep, or a short training session?",
     briefFallback: "To be confirmed",
+    why: "Support is extra work, so agree on it early.",
+    quickAnswers: ["Yes, please include upkeep", "Just hand it over with a short training"],
   },
   {
     id: "booking_mode",
-    title: "Booking mode",
+    title: "How booking works",
     priority: "high",
     isFollowUp: true,
     triggeredBy: "booking",
-    question: "Should booking be a simple request form or a live calendar with time slots?",
+    question: "Should booking be a simple request form, or a live calendar with time slots?",
     briefFallback: "To be confirmed",
+    why: "A live calendar is much more work than a form.",
+    quickAnswers: ["A simple request form", "A live calendar with time slots"],
   },
   {
     id: "shop_payment_delivery",
@@ -112,8 +138,10 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     priority: "high",
     isFollowUp: true,
     triggeredBy: "shop",
-    question: "Which payment methods and delivery/shipping rules should the store support?",
+    question: "How will customers pay, and how will orders be delivered?",
     briefFallback: "To be confirmed",
+    why: "Payments and delivery rules shape the whole shop.",
+    quickAnswers: ["UPI and cards", "Cash on delivery"],
   },
 ];
 
@@ -172,23 +200,40 @@ export const VAGUE_WORDS = [
   "jaldi",
 ] as const;
 
-export const NEGATIVE_PATTERNS = [
-  /\bdon'?t\s+(need|want|require|include)\b/i,
-  /\bdo\s+not\s+(need|want|require|include)\b/i,
-  /\bno\s+(need\s+for|online|payments?|booking|blog|cms|app|login|e-?commerce|store|shop)\b/i,
+/**
+ * Wording that turns down whatever comes AFTER it: "we don't need X, Y or Z".
+ * Matched against text whose curly quotes were already straightened.
+ */
+export const LEADING_NEGATIONS = [
+  /\b(?:do|does|did|would|will|should|need)(?:n'?t|\s+not)\s+(?:really\s+|actually\s+|currently\s+|even\s+)?(?:need|want|require|include|add|have\s+to\s+have|be\s+needing|care\s+(?:for|about))\b/i,
+  /\bwon'?t\s+(?:need|want|require|be\s+needing)\b/i,
+  /\bno\s+longer\s+(?:need|want|require)\b/i,
+  /\bnever\s+(?:need|want|asked\s+for)\b/i,
+  /\bnot\s+(?:looking\s+for|interested\s+in|asking\s+for|after|including|adding|keen\s+on)\b/i,
+  /\bno\s+(?!(?:problem|rush|hurry|idea|worries|doubt|matter|later|more|less|longer|domain|hosting|one|budget|limit|preference)\b)(?=[a-z])/i,
   /\bwithout\s+/i,
-  /\bnot\s+needed\b/i,
-  /\bnot\s+required\b/i,
-  /\bnot\s+now\b/i,
   /\bskip\s+/i,
-  /\bexclude\s+/i,
-  /\bexcluding\s+/i,
-  /\bavoid\s+/i,
+  /\bleave\s+out\b/i,
+  /\bexclud(?:e|es|ing)\s+/i,
+  /\bavoid(?:ing)?\s+/i,
   /\bnone\s+of\b/i,
-  /\bwon'?t\s+need\b/i,
-  /\bnahi\b/i,
-  /\bmat\b/i,
 ];
+
+/** Wording that turns down whatever comes BEFORE it: "a blog is not needed". */
+export const TRAILING_NEGATIONS = [
+  /\bnot\s+(?:needed|required|necessary|included|wanted)\b/i,
+  /\bnot\s+(?:right\s+)?now\b/i,
+  /\bout\s+of\s+scope\b/i,
+  /\bnahi(?:n)?\b/i,
+  /\bmat\s+(?:karo|dalo|daalo|rakho|lagao)\b/i,
+];
+
+/** Where a "not needed" stops and a new, positive wish begins. */
+export const CONTRAST_BOUNDARY =
+  /(?:[,\s]+)(?:but|just|only|instead|however|rather|though|although|except)\b|,?\s*(?:and\s+)?\b(?:we|i|they|you|it|he|she)(?:'(?:d|ll|re|m|s)|\s+(?:do|also|still|really|only|just|will|would|am|are))*\s+(?:need|want|require|prefer|like|have|should)\b(?!\s+(?:not|no)\b)/gi;
+
+export const POSITIVE_VERB =
+  /\b(?:need|want|require|include|add|have|like|build|make|create|design)\b/i;
 
 export const TENTATIVE_PATTERNS = [
   /\bmaybe\b/i,
@@ -198,24 +243,24 @@ export const TENTATIVE_PATTERNS = [
   /\bmight\b/i,
   /\bcould\b/i,
   /\bhoping\s+to\b/i,
-  /\bthinking\s+(of|about)\b/i,
+  /\bthinking\s+(?:of|about)\b/i,
   /\bif\s+possible\b/i,
   /\blater\b/i,
   /\bphase\s*2\b/i,
   /\beventually\b/i,
   /\bnot\s+sure\b/i,
   /\bunsure\b/i,
-  /\bprobably\b/i,
   /\bwish\b/i,
   /\bprefer\s+if\b/i,
-  /\blike\s+[A-Z][\w.]*/i, // "like Swiggy", "like Practo", "like Apple"
+  // "like Swiggy", but never "I would like a form": the name must be capitalised.
+  /(?<!\b(?:[Ww]ould|I'd|[Ww]e'd|[Tt]hey'd)\s+)\b[Ll]ike\s+[A-Z][\w.]*/,
   /\bsimilar\s+to\b/i,
   /\binspired\s+by\b/i,
   /\bkind\s+of\b/i,
   /\bsort\s+of\b/i,
-  /\bmaybe\b/i,
-  /\btentative\b/i,
+  /\btentative(?:ly)?\b/i,
   /\bwaiting\s+(?:on|for)\b/i,
+  /^\W*(?:can|could|should|would|is|are|do|does)\s+(?:we|you|i|it|there)\b/i,
   /\?/,
 ];
 

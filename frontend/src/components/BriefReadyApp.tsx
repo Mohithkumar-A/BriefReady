@@ -35,10 +35,10 @@ import {
   createEmptyProject,
   downloadTextFile,
   generateSecureToken,
-  loadWorkspace,
   makeId,
-  saveWorkspace,
+  mergeImported,
 } from "@/lib/storage";
+import { workspace } from "@/lib/workspace";
 import { AskClientView } from "./AskClientView";
 import { BrandMark } from "./BrandMark";
 import { BriefView } from "./BriefView";
@@ -49,26 +49,13 @@ import { VerificationLedger } from "./VerificationLedger";
 type StepKey = "review" | "ask" | "brief";
 const STEP_ORDER: Record<StepKey, number> = { review: 0, ask: 1, brief: 2 };
 
-const EMPTY_STORE: WorkspaceStore = {
-  version: 1,
-  activeProjectId: null,
-  projects: [],
-};
-
-const emptySubscribe = () => () => { };
-
 export function BriefReadyApp() {
-  const hydrated = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
+  const { ready: hydrated, store, damagedRaw: corruptedRaw } = useSyncExternalStore(
+    workspace.subscribe,
+    workspace.getSnapshot,
+    workspace.getServerSnapshot
   );
-  const [store, setStore] = useState<WorkspaceStore>(() =>
-    typeof window !== "undefined" ? loadWorkspace().store : EMPTY_STORE
-  );
-  const [corruptedRaw, setCorruptedRaw] = useState<string | null>(() =>
-    typeof window !== "undefined" ? loadWorkspace().corruptedRaw : null
-  );
+  const setStore = workspace.update;
   const [step, setStep] = useState<StepKey>("review");
   const [stepDir, setStepDir] = useState<"forward" | "back">("forward");
   const [askMode, setAskMode] = useState<"message" | "link" | "followup">("message");
@@ -89,11 +76,6 @@ export function BriefReadyApp() {
     brief: null,
   });
   const [pill, setPill] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
-
-  useEffect(() => {
-    if (!hydrated) return;
-    saveWorkspace(store);
-  }, [store, hydrated]);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -232,7 +214,7 @@ export function BriefReadyApp() {
       const parsed = JSON.parse(content);
       const result = WorkspaceStoreSchema.safeParse(parsed);
       if (result.success) {
-        setStore(result.data);
+        setStore((prev) => mergeImported(prev, result.data).store);
         setStep("review");
         showToast("Project imported");
         return;
@@ -379,6 +361,7 @@ export function BriefReadyApp() {
               : resolution === "keep_b"
                 ? conflict.findingA.id
                 : undefined,
+          findingIds: [conflict.findingA.id, conflict.findingB.id],
           note: note?.trim() || undefined,
           createdAt: new Date().toISOString(),
         },
@@ -694,7 +677,7 @@ export function BriefReadyApp() {
                 downloadTextFile("briefready-damaged-backup.json", corruptedRaw);
               }
             }}
-            onDismissCorrupted={() => setCorruptedRaw(null)}
+            onDismissCorrupted={workspace.dismissDamaged}
           />
         ) : step === "review" ? (
           <div

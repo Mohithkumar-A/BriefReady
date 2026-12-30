@@ -121,6 +121,9 @@ export const ChoiceSchema = z.discriminatedUnion("type", [
     resolution: z.enum(["keep_a", "keep_b", "keep_tbc"]),
     keepFindingId: z.string().optional(),
     supersededFindingId: z.string().optional(),
+    // Which two statements "leave it open" was said about, so that a different
+    // disagreement on the same topic still shows up later.
+    findingIds: z.array(z.string()).max(2).optional(),
     note: z.string().optional(),
     createdAt: z.string(),
   }),
@@ -143,6 +146,13 @@ export const ChoiceSchema = z.discriminatedUnion("type", [
     type: z.literal("client_confirm_answer"),
     decision: z.string(),
     answerText: z.string(),
+    createdAt: z.string(),
+  }),
+  z.object({
+    id: z.string(),
+    type: z.literal("ask_client"),
+    decision: z.string(),
+    include: z.boolean(),
     createdAt: z.string(),
   }),
   z.object({
@@ -250,6 +260,8 @@ export interface ConflictRecord {
 export interface DecisionView {
   id: string;
   title: string;
+  why: string;
+  quickAnswers: string[];
   priority: Priority;
   isCustom: boolean;
   isFollowUp: boolean;
@@ -262,6 +274,14 @@ export interface DecisionView {
   briefLine: string;
   editedText: string | null;
   originalQuote: string | null;
+  /** Every distinct quote behind the current line, not only the first one. */
+  quotes: string[];
+  /** Vague or tentative mentions that a settled line does not cover. */
+  alsoUnclear: string[];
+  /** True once the freelancer or the client answered this in their own words. */
+  answeredByPerson: boolean;
+  /** The freelancer chose to put this question to the client. */
+  queuedForClient: boolean;
   conflict: ConflictRecord | null;
   reasonSummary: string;
 }
@@ -304,12 +324,21 @@ export interface DerivedProject {
     question: string;
     basis: string;
   }>;
+  /** Every open question, most important first. */
+  openQuestions: Array<{
+    decision: string;
+    title: string;
+    priority: Priority;
+    question: string;
+    basis: string;
+  }>;
   exclusions: Array<{
     decision: string;
     title: string;
     quote: string;
     line: number;
     messageLabel: string;
+    byYou: boolean;
   }>;
   checklist: ChecklistItem[];
   vagueHighlights: VagueHighlight[];

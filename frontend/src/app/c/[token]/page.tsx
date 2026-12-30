@@ -7,7 +7,8 @@ import { BrandMark } from "@/components/BrandMark";
 import { ClientPortal } from "@/components/ClientPortal";
 import { deriveProject } from "@/lib/derive";
 import { ClientLink, Project } from "@/lib/schema";
-import { loadWorkspace, makeId, saveWorkspace } from "@/lib/storage";
+import { hashToken, makeId } from "@/lib/storage";
+import { workspace } from "@/lib/workspace";
 
 function ClientLinkContent() {
   const params = useParams<{ token: string }>();
@@ -21,17 +22,8 @@ function ClientLinkContent() {
 
   useEffect(() => {
     async function resolveToken() {
-      const { store } = loadWorkspace();
-      let tokenHash = token.slice(0, 16);
-      if (typeof crypto !== "undefined" && crypto.subtle) {
-        const digest = await crypto.subtle.digest(
-          "SHA-256",
-          new TextEncoder().encode(token)
-        );
-        tokenHash = Array.from(new Uint8Array(digest), (b) =>
-          b.toString(16).padStart(2, "0")
-        ).join("");
-      }
+      const { store } = workspace.getSnapshot();
+      const tokenHash = await hashToken(token);
 
       for (const p of store.projects) {
         const found = p.clientLinks.find(
@@ -121,9 +113,8 @@ function ClientLinkContent() {
             questions={questions}
             includeSketches={state.link.includeSketches}
             onSubmit={(answers, traits) => {
-              const { store } = loadWorkspace();
               const now = new Date().toISOString();
-              const updated = {
+              workspace.update((store) => ({
                 ...store,
                 projects: store.projects.map((p) => {
                   if (p.id !== state.project.id) return p;
@@ -159,8 +150,7 @@ function ClientLinkContent() {
                     ),
                   };
                 }),
-              };
-              saveWorkspace(updated);
+              }));
               setState({ status: "done" });
             }}
           />

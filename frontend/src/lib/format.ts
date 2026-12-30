@@ -1,107 +1,135 @@
-import { DerivedProject, Project } from "./schema";
+import { DecisionView, DerivedProject, Project } from "./schema";
 
-export function formatQuestionsForClient(derived: DerivedProject): string {
-  if (derived.topQuestions.length === 0) {
-    return "No open questions left — everything looks settled to prepare a quote.";
+export function formatQuestionsForClient(
+  questions: Array<{ question: string }>
+): string {
+  if (questions.length === 0) {
+    return "Thank you, I have everything I need to prepare your quote.";
   }
   const header =
-    derived.topQuestions.length === 1
+    questions.length === 1
       ? "Hi! Before I send a quote, could you help me with one quick thing?"
-      : `Hi! Before I send a quote, could you help me with ${derived.topQuestions.length} quick things?`;
-  const lines = derived.topQuestions.map(
-    (q, idx) => `${idx + 1}. ${q.question}`
-  );
-  return [header, ...lines].join("\n");
+      : `Hi! Before I send a quote, could you help me with ${questions.length} quick things?`;
+  return [header, ...questions.map((q, i) => `${i + 1}. ${q.question}`)].join("\n");
 }
 
+const quoted = (items: string[]) => items.map((q) => `"${q}"`).join(" and ");
+
+/** What an open line says in the brief, always with the client's own words. */
+export function openLineNote(d: DecisionView): string {
+  if (d.conflict && !d.conflict.resolved) {
+    return `the client said both ${quoted([d.conflict.findingA.quote, d.conflict.findingB.quote])}`;
+  }
+  if (d.quotes.length > 0) return `the client only said ${quoted(d.quotes)}`;
+  return "not mentioned yet";
+}
+
+/** The order and headings of the brief page, shared by the page and the copy. */
+export const BRIEF_SECTIONS = [
+  { title: "Overview & Goals", ids: ["goal_audience", "look_and_feel"] },
+  {
+    title: "Scope of Work",
+    ids: ["deliverable", "pages", "features", "booking_mode", "shop_payment_delivery"],
+  },
+  { title: "Out of Scope", ids: [] },
+  {
+    title: "Timeline, Budget & Responsibilities",
+    ids: [
+      "deadline",
+      "budget",
+      "content_owner",
+      "hosting_accounts",
+      "approver",
+      "post_launch_support",
+    ],
+  },
+  { title: "Acceptance Criteria", ids: ["definition_of_done"] },
+] as const;
+
+function decisionLine(d: DecisionView): string {
+  if (d.status !== "confirmed") {
+    return `- **${d.title}:** To be confirmed (${openLineNote(d)})`;
+  }
+  const proof =
+    d.quotes.length > 0 ? ` (${d.sourceBadge}: ${quoted(d.quotes)})` : ` (${d.sourceBadge})`;
+  const maybe =
+    d.alsoUnclear.length > 0
+      ? `\n  - Mentioned but not settled: ${quoted(d.alsoUnclear)}`
+      : "";
+  return `- **${d.title}:** ${d.briefLine}${proof}${maybe}`;
+}
+
+/** The whole brief as Markdown, in the same order as the page. */
 export function formatBriefMarkdown(
   project: Project,
   derived: DerivedProject
 ): string {
-  const confirmed = derived.decisions.filter((d) => d.status === "confirmed");
-  const open = derived.decisions.filter(
-    (d) => d.status === "unclear" || d.status === "missing"
+  const byId = new Map(derived.decisions.map((d) => [d.id, d]));
+  const out: string[] = [`# ${project.title}`, "", `**Status:** ${derived.readinessLabel}`];
+  if (project.clientName?.trim()) out.push(`**Client:** ${project.clientName.trim()}`);
+  if (project.preparedBy?.trim()) out.push(`**Prepared by:** ${project.preparedBy.trim()}`);
+
+  BRIEF_SECTIONS.forEach((section, i) => {
+    out.push("", `## ${i + 1}. ${section.title}`);
+    if (i === 0 && project.briefSummary?.trim()) out.push("", project.briefSummary.trim());
+
+    if (section.title === "Out of Scope") {
+      out.push(
+        "",
+        ...(derived.exclusions.length > 0
+          ? derived.exclusions.map((x) =>
+              x.quote
+                ? `- **${x.title}:** "${x.quote}" is not included`
+                : `- **${x.title}:** not included`
+            )
+          : ["- Nothing has been ruled out yet."])
+      );
+      return;
+    }
+
+    const custom =
+      section.title === "Scope of Work" ? derived.decisions.filter((d) => d.isCustom) : [];
+    const rows = [
+      ...section.ids.map((id) => byId.get(id)).filter((d) => d !== undefined),
+      ...custom,
+    ].filter((d) => d.status !== "ruled_out");
+    out.push("", ...rows.map(decisionLine));
+
+    if (i === 0) {
+      const { liked, disliked } = derived.visualTraits;
+      if (liked.length > 0) out.push(`- **Likes:** ${liked.map((t) => t.label).join(", ")}`);
+      if (disliked.length > 0) {
+        out.push(`- **Wants to avoid:** ${disliked.map((t) => t.label).join(", ")}`);
+      }
+    }
+  });
+
+  out.push(
+    "",
+    "## 6. Deliverables Checklist",
+    "",
+    ...derived.checklist.map((c) => `- [${c.checked ? "x" : " "}] ${c.label}`)
   );
 
-  const metaLines: string[] = [`**Status:** ${derived.readinessLabel}`];
-  if (project.clientName?.trim()) metaLines.push(`**Client:** ${project.clientName.trim()}`);
-  if (project.preparedBy?.trim()) metaLines.push(`**Prepared by:** ${project.preparedBy.trim()}`);
-
-  const sections: string[] = [
-    `# Project Brief: ${project.title}`,
-    "",
-    metaLines.join(" · "),
-    ...(project.briefSummary?.trim()
-      ? ["", project.briefSummary.trim()]
-      : []),
-    "",
-    "## Confirmed",
-    ...(confirmed.length > 0
-      ? confirmed.map((d) => {
-          const basis = d.sourceBadge ? ` *(${d.sourceBadge})*` : "";
-          const quote = d.originalQuote ? ` — Quote: "${d.originalQuote}"` : "";
-          return `- **${d.title}:** ${d.briefLine}${basis}${quote}`;
-        })
-      : ["- None confirmed yet."]),
-    "",
-    "## To be confirmed",
-    ...(open.length > 0
-      ? open.map((d) => {
-          const note =
-            d.conflict && !d.conflict.resolved
-              ? ` — Conflict: "${d.conflict.findingA.quote}" vs "${d.conflict.findingB.quote}"`
-              : d.status === "unclear" && d.originalQuote
-                ? ` — Unclear wording: "${d.originalQuote}"`
-                : " — Not mentioned";
-          return `- **${d.title}:** To be confirmed${note}`;
-        })
-      : ["- None open."]),
-    "",
-    "## Out of Scope / Exclusions",
-    ...(derived.exclusions.length > 0
-      ? derived.exclusions.map(
-          (ex) => `- **${ex.title}:** Excluded — "${ex.quote}" (${ex.messageLabel})`
-        )
-      : ["- Nothing explicitly ruled out by the client yet."]),
-  ];
-
-  if (
-    derived.visualTraits.liked.length > 0 ||
-    derived.visualTraits.disliked.length > 0
-  ) {
-    sections.push("", "## Visual preferences (marked traits only)");
-    if (derived.visualTraits.liked.length > 0) {
-      sections.push(
-        `- **Liked:** ${derived.visualTraits.liked.map((t) => `${t.label} (${t.sketchName})`).join("; ")}`
-      );
-    }
-    if (derived.visualTraits.disliked.length > 0) {
-      sections.push(
-        `- **Avoid:** ${derived.visualTraits.disliked.map((t) => `${t.label} (${t.sketchName})`).join("; ")}`
-      );
-    }
+  for (const sec of project.briefSections ?? []) {
+    if (!sec.heading.trim() && !sec.body.trim()) continue;
+    out.push("", `## ${sec.heading.trim() || "Additional notes"}`, "", sec.body.trim());
   }
 
-  sections.push(
-    "",
-    "## Deliverables checklist",
-    ...derived.checklist.map(
-      (item) => `- [${item.checked ? "x" : " "}] ${item.label}`
-    ),
-    ...(project.briefSections && project.briefSections.length > 0
-      ? project.briefSections.flatMap((sec) => [
-          "",
-          `## ${sec.heading.trim() || "Additional notes"}`,
-          sec.body.trim() || "_Empty section_",
-        ])
-      : []),
-    "",
-    "## Questions for the client",
-    formatQuestionsForClient(derived),
+  if (derived.topQuestions.length > 0) {
+    out.push("", "## Questions for the client", "", formatQuestionsForClient(derived.topQuestions));
+  }
+
+  out.push(
     "",
     "## Original wording",
-    ...project.messages.map((m) => `### ${m.label}\n> ${m.rawText.replace(/\n/g, "\n> ")}`)
+    ...project.messages.flatMap((m) => [
+      "",
+      `### ${m.label}`,
+      "",
+      `> ${m.rawText.replace(/\n/g, "\n> ")}`,
+    ])
   );
 
-  return sections.join("\n");
+  return out.join("\n");
 }

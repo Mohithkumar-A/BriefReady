@@ -1,4 +1,11 @@
-import { NEGATIVE_PATTERNS, TENTATIVE_PATTERNS, VAGUE_WORDS } from "./decisions";
+import {
+  CONTRAST_BOUNDARY,
+  LEADING_NEGATIONS,
+  POSITIVE_VERB,
+  TENTATIVE_PATTERNS,
+  TRAILING_NEGATIONS,
+  VAGUE_WORDS,
+} from "./decisions";
 import {
   EvaluatedFinding,
   FindingInput,
@@ -6,6 +13,7 @@ import {
   StoredFinding,
   VagueHighlight,
 } from "./schema";
+import { normalizeForMatch, parseAmount, parseCalendarDate } from "./text";
 
 const NUMBER_WORD_MAP: Record<string, string> = {
   one: "1",
@@ -32,32 +40,35 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * Rule 1: Is the quote on that exact line as whole words?
- * Returns exact character offsets within that line, or null if invalid.
- */
+export interface LineMatch {
+  startOffset: number;
+  endOffset: number;
+  matched: string;
+}
+
+/** Rule 1: every place the quote appears on that exact line as whole words. */
+export function findAllOnLine(lineText: string, quote: string): LineMatch[] {
+  const cleaned = normalizeForMatch(quote).trim();
+  if (!cleaned) return [];
+  const line = normalizeForMatch(lineText);
+  const startsWord = /[A-Za-z0-9]/.test(cleaned[0]);
+  const endsWord = /[A-Za-z0-9]/.test(cleaned[cleaned.length - 1]);
+  const rx = new RegExp(
+    (startsWord ? "\\b" : "") + escapeRegExp(cleaned) + (endsWord ? "\\b" : ""),
+    "gi"
+  );
+  return Array.from(line.matchAll(rx), (m) => ({
+    startOffset: m.index,
+    endOffset: m.index + m[0].length,
+    matched: lineText.slice(m.index, m.index + m[0].length),
+  }));
+}
+
 export function findWholeWordOnLine(
   lineText: string,
   quote: string
-): { startOffset: number; endOffset: number; matched: string } | null {
-  const cleaned = quote.trim();
-  if (!cleaned) return null;
-
-  const startsWord = /[A-Za-z0-9]/.test(cleaned[0]);
-  const endsWord = /[A-Za-z0-9]/.test(cleaned[cleaned.length - 1]);
-  const pattern =
-    (startsWord ? "\\b" : "") +
-    escapeRegExp(cleaned) +
-    (endsWord ? "\\b" : "");
-  const rx = new RegExp(pattern, "i");
-  const match = rx.exec(lineText);
-  if (!match || match.index === undefined) return null;
-
-  return {
-    startOffset: match.index,
-    endOffset: match.index + match[0].length,
-    matched: match[0],
-  };
+): LineMatch | null {
+  return findAllOnLine(lineText, quote)[0] ?? null;
 }
 
 /**
@@ -111,12 +122,178 @@ export function sanitizeDisplayLabel(
   return { displayLabel: label, sanitized: false };
 }
 
-export function sentenceIsNegative(sentence: string): boolean {
-  return NEGATIVE_PATTERNS.some((rx) => rx.test(sentence));
+interface Span {
+  start: number;
+  end: number;
 }
 
-export function sentenceIsTentative(sentence: string): boolean {
-  return TENTATIVE_PATTERNS.some((rx) => rx.test(sentence));
+const ABBREVIATION = /\b(?:dr|mr|mrs|ms|rs|st|no|approx|e\.g|i\.e|etc|vs)$/i;
+
+/** The sentence around a position, including the mark that ends it. */
+function sentenceAround(line: string, start: number, end: number): Span {
+  const isBreak = (i: number): boolean => {
+    const ch = line[i];
+    if (ch === ";" || ch === "!" || ch === "?" || ch === "\u2014") return true;
+    if ((ch === "-" || ch === "\u2013") && line[i - 1] === " " && line[i + 1] === " ") {
+      return true;
+    }
+    if (ch !== ".") return false;
+    const next = line[i + 1];
+    return (
+      (next === undefined || /\s/.test(next)) && !ABBREVIATION.test(line.slice(0, i))
+    );
+  };
+  let s = 0;
+  for (let i = start - 1; i >= 0; i--) {
+    if (isBreak(i)) {
+      s = i + 1;
+      break;
+    }
+  }
+  let e = line.length;
+  for (let i = end; i < line.length; i++) {
+    if (isBreak(i)) {
+      e = i + 1;
+      break;
+    }
+  }
+  return { start: s, end: e };
+}
+
+/** The part of a sentence between commas. "45,000" is not split. */
+function commaClause(line: string, start: number, end: number): Span {
+  const sentence = sentenceAround(line, start, end);
+  const isComma = (i: number) =>
+    line[i] === "," && !(/\d/.test(line[i - 1] ?? "") && /\d/.test(line[i + 1] ?? ""));
+  let s = sentence.start;
+  for (let i = start - 1; i >= sentence.start; i--) {
+    if (isComma(i)) {
+      s = i + 1;
+      break;
+    }
+  }
+  let e = sentence.end;
+  for (let i = end; i < sentence.end; i++) {
+    if (isComma(i)) {
+      e = i;
+      break;
+    }
+  }
+  return { start: s, end: e };
+}
+
+const CLAUSE_VERB =
+  /\b(?:is|are|was|were|will|would|should|can|needs?|has|have|had|please|takes?)\b|:/i;
+
+/**
+ * Does wording such as "don't need" or "maybe" still apply to a phrase that
+ * comes after it? "direct" when nothing separates them, "or_list" and "list"
+ * when the phrase sits in the same list, "broken" when a new statement began.
+ */
+function reach(
+  between: string,
+  quoteAndRest: string,
+  quote: string
+): "direct" | "or_list" | "list" | "broken" {
+  const separators = Array.from(between.matchAll(/,|\band\b|&|\+/gi));
+  const last = separators[separators.length - 1];
+  if (!last) return "direct";
+  const sinceSeparator = between.slice(last.index + last[0].length);
+  const restOfClause = quoteAndRest.split(",")[0];
+  if (CLAUSE_VERB.test(sinceSeparator) || CLAUSE_VERB.test(restOfClause.slice(quote.length))) {
+    return "broken";
+  }
+  if (/^[\d₹$€£]/.test(quote)) return "broken";
+  return /\b(?:or|nor)\b/i.test(sinceSeparator + quoteAndRest) ? "or_list" : "list";
+}
+
+function segmentAround(line: string, start: number, end: number): Span {
+  const sentence = sentenceAround(line, start, end);
+  const text = line.slice(sentence.start, sentence.end);
+  let s = sentence.start;
+  let e = sentence.end;
+  for (const m of text.matchAll(CONTRAST_BOUNDARY)) {
+    const at = sentence.start + m.index;
+    if (at <= start && at > s) s = at;
+    if (at >= end && at < e) e = at;
+  }
+  return { start: s, end: e };
+}
+
+export type Polarity = "negated" | "maybe_negated" | "plain";
+
+/**
+ * Is this phrase turned down? "We don't need a blog, online booking, or
+ * payments" turns down all three; "We don't need booking, just a form" turns
+ * down only the first. When a list could be read either way the answer is
+ * "maybe_negated", which becomes a question instead of a guess.
+ */
+export function phrasePolarity(
+  rawLine: string,
+  start: number,
+  end: number
+): Polarity {
+  const line = normalizeForMatch(rawLine);
+  const quote = line.slice(start, end);
+  const segment = segmentAround(line, start, end);
+
+  let result: Polarity = "plain";
+  for (const rx of LEADING_NEGATIONS) {
+    const all = line.slice(segment.start, end).matchAll(new RegExp(rx.source, "gi"));
+    for (const m of all) {
+      const at = segment.start + m.index;
+      if (at === start) return "negated";
+      const negEnd = at + m[0].length;
+      if (negEnd > start) continue;
+      const how = reach(line.slice(negEnd, start), line.slice(start, segment.end), quote);
+      if (how === "direct" || how === "or_list") return "negated";
+      if (how === "list") result = "maybe_negated";
+    }
+  }
+
+  const sentence = sentenceAround(line, start, end);
+  const before = line.slice(segment.start, start);
+  const after = line.slice(end, sentence.end);
+  for (const rx of TRAILING_NEGATIONS) {
+    const m = rx.exec(after);
+    if (!m) continue;
+    const between = after.slice(0, m.index);
+    if (/^\s*,?\s*(?:but\s+)?(?:(?:is|are|it's|that's)\s+)?(?:really\s+|definitely\s+|also\s+)?$/i.test(between)) {
+      return "negated";
+    }
+    const listOnly = /^(?:\s*(?:,|and|or|&)\s*[\w\s-]{1,30}?)+(?:\s+(?:is|are))?\s*$/i.test(between);
+    if (listOnly && !POSITIVE_VERB.test(before)) return "negated";
+  }
+  return result;
+}
+
+const LEADING_MAYBE =
+  /\b(?:maybe|perhaps|possibly|probably|might\s+(?:need|want|add|have)|thinking\s+(?:of|about)|not\s+sure\s+(?:about|if))\b/gi;
+
+/** "Maybe", a question, or a comparison: said, but not settled. */
+export function phraseIsTentative(
+  rawLine: string,
+  start: number,
+  end: number
+): boolean {
+  const line = normalizeForMatch(rawLine);
+  const clause = commaClause(line, start, end);
+  const text = line.slice(clause.start, clause.end).trim();
+  if (TENTATIVE_PATTERNS.some((rx) => rx.test(text))) return true;
+
+  const segment = segmentAround(line, start, end);
+  for (const m of line.slice(segment.start, start).matchAll(LEADING_MAYBE)) {
+    const from = segment.start + m.index + m[0].length;
+    const how = reach(line.slice(from, start), line.slice(start, segment.end), line.slice(start, end));
+    if (how !== "broken") return true;
+  }
+  return false;
+}
+
+/** The words around a phrase, used to read its context. */
+export function clauseText(rawLine: string, start: number, end: number): string {
+  const clause = commaClause(normalizeForMatch(rawLine), start, end);
+  return rawLine.slice(clause.start, clause.end).trim();
 }
 
 export function findVagueWordsInText(text: string): string[] {
@@ -160,43 +337,6 @@ export function extractVagueHighlights(messages: Message[]): VagueHighlight[] {
 }
 
 /**
- * Extract the surrounding clause/sentence containing a quote so negation
- * ("We don't need online booking") is detected accurately.
- */
-export function getSurroundingClause(
-  lineText: string,
-  startOffset: number,
-  endOffset: number
-): string {
-  const before = lineText.slice(0, startOffset);
-  const after = lineText.slice(endOffset);
-
-  const leftBreak = Math.max(
-    before.lastIndexOf("."),
-    before.lastIndexOf(";"),
-    before.lastIndexOf("!"),
-    before.lastIndexOf("?"),
-    before.lastIndexOf("—"),
-    before.lastIndexOf(",")
-  );
-  const left = leftBreak >= 0 ? leftBreak + 1 : 0;
-
-  const rightCandidates = [
-    after.indexOf("."),
-    after.indexOf(";"),
-    after.indexOf("!"),
-    after.indexOf("?"),
-    after.indexOf(","),
-  ].filter((x) => x >= 0);
-  const right =
-    rightCandidates.length > 0
-      ? endOffset + Math.min(...rightCandidates)
-      : lineText.length;
-
-  return lineText.slice(left, right).trim();
-}
-
-/**
  * Convert raw quote into a normalized comparison value for numeric/date conflicts.
  */
 export function extractComparableValue(
@@ -218,28 +358,43 @@ export function extractComparableValue(
   }
 
   if (decision === "budget") {
-    const money = lower.match(
-      /(?:rs\.?|inr|₹|\$|usd|eur|€|£)\s*[\d,]+(?:\.\d+)?\s*(?:k|l|lakh|lakhs|cr)?|\b[\d,]+\s*(?:k|lakh|lakhs)\b/
-    );
-    if (money) {
-      return { kind: "numeric", value: money[0].replace(/\s+/g, " ").trim() };
+    const amount = parseAmount(quote);
+    if (amount) {
+      return {
+        kind: "numeric",
+        value: amount.low === amount.high ? `${amount.low}` : `${amount.low}-${amount.high}`,
+      };
     }
   }
 
   if (decision === "deadline" || decision === "content_owner") {
+    const calendar = parseCalendarDate(quote);
+    if (calendar) return { kind: "numeric", value: calendar };
     const dateExpr = lower.match(
-      /\b(this week|next week|next month|end of (?:the )?(?:next )?month|month[\s-]end|tomorrow|today|next friday|this friday|friday|monday|tuesday|wednesday|thursday|saturday|sunday|in \d+\s*(?:days?|weeks?|months?)|\d{1,2}\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s*\d{1,2})\b/
+      /\b(this week|next week|next month|end of (?:the |next |this )?month|month[\s-]end|tomorrow|today|(?:next |this )?(?:friday|monday|tuesday|wednesday|thursday|saturday|sunday)|in \d+\s*(?:days?|weeks?|months?))\b/
     );
     if (dateExpr) {
       const norm = dateExpr[1]
-        .replace(/^this\s+/, "")
-        .replace("end of the month", "end of month")
-        .replace("month-end", "end of month");
+        .replace(/^this\s+(?!week)/, "")
+        .replace(/end of (?:the |this )month/, "end of month")
+        .replace(/month[\s-]end/, "end of month");
       return { kind: "numeric", value: norm };
     }
   }
 
   return null;
+}
+
+/** Do two statements about the same topic disagree? */
+export function valuesDisagree(decision: string, a: string, b: string): boolean {
+  if (decision === "budget") {
+    const x = parseAmount(a);
+    const y = parseAmount(b);
+    return Boolean(x && y && (x.high < y.low || y.high < x.low));
+  }
+  const x = extractComparableValue(decision, a);
+  const y = extractComparableValue(decision, b);
+  return Boolean(x && y && x.value !== y.value);
 }
 
 /**
@@ -254,8 +409,11 @@ export function evaluateSingleFinding(
   const lines = msg ? splitLines(msg.rawText) : [];
   const lineText = lines[finding.line - 1] ?? "";
 
-  // Rule 1: whole-word presence on exact line
-  const match = findWholeWordOnLine(lineText, finding.quote);
+  // Rule 1: whole-word presence on exact line. A repeated phrase is judged
+  // where it was found, not at its first appearance.
+  const matches = findAllOnLine(lineText, finding.quote);
+  const match =
+    matches.find((m) => m.startOffset === finding.startOffset) ?? matches[0];
   if (!match) {
     return {
       finding,
@@ -268,19 +426,38 @@ export function evaluateSingleFinding(
     };
   }
 
-  const clause = getSurroundingClause(
+  const polarity = phrasePolarity(lineText, match.startOffset, match.endOffset);
+  const isNegated = polarity !== "plain";
+  const isTentative = phraseIsTentative(
     lineText,
     match.startOffset,
     match.endOffset
   );
-  const isNegated = sentenceIsNegative(clause);
-  const isTentative = sentenceIsTentative(clause);
   const vagueHits = findVagueWordsInText(finding.quote);
   const isVagueHit = vagueHits.length > 0 || finding.reading === "vague";
 
+  // A person marked this phrase by hand: their reading is the decision.
+  if (finding.origin === "manual") {
+    const outcome =
+      finding.reading === "stated"
+        ? "confirmed"
+        : finding.reading === "ruled_out"
+          ? "ruled_out"
+          : "unclear";
+    return {
+      finding,
+      outcome,
+      firedRule: outcome === "ruled_out" ? 2 : outcome === "unclear" ? 4 : 6,
+      ruleReason: "Marked by you",
+      isVagueHit,
+      isNegated,
+      isTentative,
+    };
+  }
+
   // Rule 2: negative sentence
-  if (isNegated) {
-    if (finding.reading === "ruled_out") {
+  if (isNegated || finding.reading === "ruled_out") {
+    if (polarity === "negated" && finding.reading === "ruled_out") {
       return {
         finding,
         outcome: "ruled_out",
@@ -296,9 +473,9 @@ export function evaluateSingleFinding(
       outcome: "unclear",
       firedRule: 2,
       ruleReason:
-        "Rule 2: Negative wording in sentence, but reading did not confirm exclusion — needs check",
+        "Rule 2: It is not certain whether this was turned down — needs a check",
       isVagueHit,
-      isNegated: true,
+      isNegated,
       isTentative,
     };
   }
@@ -339,11 +516,9 @@ export function evaluateSingleFinding(
     outcome: "confirmed",
     firedRule: 6,
     ruleReason:
-      finding.origin === "manual"
-        ? "Rule 6: Verified exact quote added by you"
-        : finding.origin === "client"
-          ? "Rule 6: Client confirmed this in read-back"
-          : "Rule 6: Direct, unambiguous phrase verified on that line",
+      finding.origin === "client"
+        ? "Rule 6: Client confirmed this in read-back"
+        : "Rule 6: Direct, unambiguous phrase verified on that line",
     isVagueHit: false,
     isNegated: false,
     isTentative: false,
@@ -354,13 +529,14 @@ export function evaluateSingleFinding(
  * Validate raw FindingInput[] against a message using Rule 1 + Display Label Guard.
  */
 export function ingestFindingInputs(
-  inputs: FindingInput[],
+  inputs: Array<FindingInput & { start?: number }>,
   message: Message,
   origin: "ai" | "manual" | "client",
   idFactory: () => string
 ): { stored: StoredFinding[]; discardedCount: number } {
   const lines = splitLines(message.rawText);
   const stored: StoredFinding[] = [];
+  const used = new Map<string, number>();
   let discardedCount = 0;
 
   for (const input of inputs) {
@@ -369,11 +545,17 @@ export function ingestFindingInputs(
       discardedCount++;
       continue;
     }
-    const found = findWholeWordOnLine(lineText, input.quote);
+    // The same phrase reported twice on one line means its next appearance.
+    const key = `${input.line}|${input.decision}|${normalizeForMatch(input.quote).trim().toLowerCase()}`;
+    const nth = used.get(key) ?? 0;
+    const places = findAllOnLine(lineText, input.quote);
+    const found =
+      places.find((m) => m.startOffset === input.start) ?? places[nth];
     if (!found) {
       discardedCount++;
       continue;
     }
+    used.set(key, nth + 1);
     const { displayLabel, sanitized } = sanitizeDisplayLabel(
       input.label,
       found.matched
@@ -402,17 +584,36 @@ export function ingestFindingInputs(
  */
 export function detectSensitiveData(text: string): string[] {
   const warnings: string[] = [];
-  if (/\b(password|passwd|pwd)\s*[:=]\s*\S+/i.test(text)) {
-    warnings.push("Possible password detected");
+  if (/\b(?:password|passwd|pwd|passcode)\s*(?:[:=]|is\b)\s*\S+/i.test(text)) {
+    warnings.push("a password");
   }
-  if (/\b(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,})\b/.test(text)) {
-    warnings.push("Possible API key or access token detected");
+  if (
+    /\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z\-_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16})\b/.test(
+      text
+    )
+  ) {
+    warnings.push("a secret key");
   }
-  if (/\b(?:\d[ -]?){13,16}\b/.test(text)) {
-    warnings.push("Possible card or account number detected");
+  const cards = text.match(/\b(?:\d[ -]?){12,18}\d\b/g) ?? [];
+  if (cards.some((c) => passesLuhn(c.replace(/\D/g, "")))) {
+    warnings.push("a card number");
   }
-  if (/\botp\s*[:=]?\s*\d{4,6}\b/i.test(text)) {
-    warnings.push("Possible OTP code detected");
+  if (/\b(?:otp|one[\s-]time\s+(?:code|password)|cvv)\s*(?:[:=]|is\b)?\s*\d{3,8}\b/i.test(text)) {
+    warnings.push("a one-time code");
   }
   return warnings;
+}
+
+function passesLuhn(digits: string): boolean {
+  if (digits.length < 13 || digits.length > 19) return false;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
 }

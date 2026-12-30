@@ -1,6 +1,10 @@
-import { Project, WorkspaceStore, WorkspaceStoreSchema } from "./schema";
-
-const STORAGE_KEY = "briefready.workspace.v1";
+import { sanitizeHtml } from "./html";
+import {
+  Project,
+  ProjectSchema,
+  WorkspaceStore,
+  WorkspaceStoreSchema,
+} from "./schema";
 
 export function makeId(prefix = "id"): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -29,48 +33,92 @@ export function createEmptyProject(
   };
 }
 
-export function loadWorkspace(): {
+export const EMPTY_STORE: WorkspaceStore = {
+  version: 1,
+  activeProjectId: null,
+  projects: [],
+};
+
+export interface ParsedWorkspace {
   store: WorkspaceStore;
-  corruptedRaw: string | null;
-} {
-  if (typeof window === "undefined") {
-    return {
-      store: { version: 1, activeProjectId: null, projects: [] },
-      corruptedRaw: null,
-    };
-  }
-  const raw = window.localStorage.getItem(STORAGE_KEY);
-  if (!raw) {
-    return {
-      store: { version: 1, activeProjectId: null, projects: [] },
-      corruptedRaw: null,
-    };
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    const result = WorkspaceStoreSchema.safeParse(parsed);
-    if (!result.success) {
-      return {
-        store: { version: 1, activeProjectId: null, projects: [] },
-        corruptedRaw: raw,
-      };
-    }
-    return { store: result.data, corruptedRaw: null };
-  } catch {
-    return {
-      store: { version: 1, activeProjectId: null, projects: [] },
-      corruptedRaw: raw,
-    };
-  }
+  /** True when some or all of the saved text could not be read. */
+  damaged: boolean;
 }
 
-export function saveWorkspace(store: WorkspaceStore): void {
-  if (typeof window === "undefined") return;
+/** Reads saved text, keeping every project that is still intact. */
+export function parseWorkspace(raw: string | null): ParsedWorkspace {
+  if (!raw) return { store: EMPTY_STORE, damaged: false };
+  let parsed: unknown;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    parsed = JSON.parse(raw);
   } catch {
-    // Quota exceeded or disabled storage — keep working in memory
+    return { store: EMPTY_STORE, damaged: true };
   }
+  const whole = WorkspaceStoreSchema.safeParse(parsed);
+  if (whole.success) return { store: whole.data, damaged: false };
+
+  const box = parsed as { version?: unknown; projects?: unknown; activeProjectId?: unknown };
+  if (!box || box.version !== 1 || !Array.isArray(box.projects)) {
+    return { store: EMPTY_STORE, damaged: true };
+  }
+  const projects = box.projects.flatMap((p) => {
+    const one = ProjectSchema.safeParse(p);
+    return one.success ? [one.data] : [];
+  });
+  const active = projects.find((p) => p.id === box.activeProjectId);
+  return {
+    store: { version: 1, activeProjectId: active?.id ?? null, projects },
+    damaged: true,
+  };
+}
+
+/**
+ * Adds the projects of an opened file to the ones already here. Nothing is
+ * replaced: when a different version of the same project exists, both stay.
+ */
+export function mergeImported(
+  current: WorkspaceStore,
+  imported: WorkspaceStore
+): { store: WorkspaceStore; added: number } {
+  const projects = [...current.projects];
+  let firstId: string | null = null;
+  let added = 0;
+  for (const incoming of imported.projects) {
+    const clean: Project = {
+      ...incoming,
+      briefSummary: incoming.briefSummary && sanitizeHtml(incoming.briefSummary),
+      briefSections: incoming.briefSections?.map((s) => ({
+        ...s,
+        body: sanitizeHtml(s.body),
+      })),
+    };
+    const twin = projects.find((p) => p.id === clean.id);
+    if (twin && twin.updatedAt === clean.updatedAt) {
+      firstId ??= twin.id;
+      continue;
+    }
+    const next = twin
+      ? { ...clean, id: makeId("proj"), title: `${clean.title} (opened copy)` }
+      : clean;
+    projects.unshift(next);
+    firstId ??= next.id;
+    added++;
+  }
+  return {
+    store: { version: 1, activeProjectId: firstId ?? current.activeProjectId, projects },
+    added,
+  };
+}
+
+/** Only this fingerprint of a client link is saved, never the link itself. */
+export async function hashToken(rawToken: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(rawToken)
+  );
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0")
+  ).join("");
 }
 
 export async function generateSecureToken(): Promise<{
@@ -78,28 +126,13 @@ export async function generateSecureToken(): Promise<{
   tokenHash: string;
   tokenPreview: string;
 }> {
-  const bytes = new Uint8Array(24);
-  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-  }
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
   const rawToken = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
     ""
   );
-  let tokenHash = rawToken.slice(0, 16);
-  if (typeof crypto !== "undefined" && crypto.subtle) {
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(rawToken)
-    );
-    tokenHash = Array.from(new Uint8Array(digest), (b) =>
-      b.toString(16).padStart(2, "0")
-    ).join("");
-  }
   return {
     rawToken,
-    tokenHash,
+    tokenHash: await hashToken(rawToken),
     tokenPreview: `${rawToken.slice(0, 6)}...${rawToken.slice(-4)}`,
   };
 }
