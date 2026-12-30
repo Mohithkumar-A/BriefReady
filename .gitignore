@@ -32,3 +32,8 @@ coverage/
 next-env.d.ts
 *.log
 .DS_Store
+
+# Local project tooling and working notes, kept on each person's own machine
+/.hexsmith/
+/CLAUDE.md
+/AGENTS.md
