@@ -306,10 +306,6 @@ export const PRIORITY_RANK: Record<Priority, number> = {
   low: 2,
 };
 
-export function getDecisionDef(id: string): DecisionDefinition | undefined {
-  return FIXED_DECISIONS.find((d) => d.id === id);
-}
-
 export function getEffectivePriority(
   def: DecisionDefinition,
   isDesignWork: boolean

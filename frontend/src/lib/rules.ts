@@ -64,13 +64,6 @@ export function findAllOnLine(lineText: string, quote: string): LineMatch[] {
   }));
 }
 
-export function findWholeWordOnLine(
-  lineText: string,
-  quote: string
-): LineMatch | null {
-  return findAllOnLine(lineText, quote)[0] ?? null;
-}
-
 /**
  * Display-label guard (per final1.md Section 6):
  * If the label contains a number, date, amount, or capitalised proper name
