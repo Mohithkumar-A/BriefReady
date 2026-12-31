@@ -402,7 +402,7 @@ export function BriefView({
     (d) => d.isCustom && d.status !== "ruled_out"
   );
 
-  const askQuestionCount = derived.topQuestions.length;
+  const askQuestionCount = derived.openQuestions.length;
   const formattedDate = useMemo(
     () =>
       new Date(project.createdAt).toLocaleDateString(undefined, {
@@ -587,6 +587,7 @@ export function BriefView({
             <button
               type="button"
               onClick={() => window.print()}
+              title="Prints cleanly on white paper without the dark toolbar"
               className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13.5px] font-medium text-[var(--text)]"
             >
               <Printer className="h-4 w-4" strokeWidth={1.75} />
@@ -981,6 +982,40 @@ export function BriefView({
               />
             </section>
           ))}
+
+          {/* Collapsible original client wording for quick traceability */}
+          <details
+            className="mt-10 pt-5"
+            style={{ borderTop: "1px solid var(--doc-border)" }}
+          >
+            <summary
+              className="cursor-pointer text-[12px] font-semibold tracking-[0.04em] uppercase select-none"
+              style={{ color: "var(--doc-text-dim)" }}
+            >
+              Original client wording ({project.messages.length}{" "}
+              {project.messages.length === 1 ? "message" : "messages"})
+            </summary>
+            <div className="mt-3 space-y-3">
+              {project.messages.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-[7px] px-3.5 py-2.5 text-[13px] leading-relaxed"
+                  style={{
+                    backgroundColor: "var(--doc-surface)",
+                    color: "var(--doc-text-soft)",
+                  }}
+                >
+                  <p
+                    className="mb-1 text-[11px] font-semibold uppercase tracking-[0.04em]"
+                    style={{ color: "var(--doc-text-dim)" }}
+                  >
+                    {m.label}
+                  </p>
+                  <p className="whitespace-pre-wrap">{m.rawText}</p>
+                </div>
+              ))}
+            </div>
+          </details>
 
           {/* Client & Freelancer Sign-Off Block (authentic closing for printable PDF) */}
           <footer

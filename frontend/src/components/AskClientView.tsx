@@ -163,6 +163,7 @@ export function AskClientView({
   onResolveConflict,
   onCreateLink,
   onRevokeLink,
+  onRouteToCall,
   onToast,
 }: {
   project: Project;
@@ -182,6 +183,7 @@ export function AskClientView({
     includeSketches: boolean
   ) => Promise<string>;
   onRevokeLink: (linkId: string) => void;
+  onRouteToCall: (decision: string, direct: boolean) => void;
   onToast: (msg: string) => void;
 }) {
   const plan = useMemo(
@@ -200,7 +202,17 @@ export function AskClientView({
   const [stage, setStage] = useState<Stage>(initialStage);
   const [stageDir, setStageDir] = useState<"forward" | "back">("forward");
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
-  const [directCallIds, setDirectCallIds] = useState<Set<string>>(() => new Set());
+  const directCallIds = useMemo(() => {
+    const latest = new Map<string, boolean>();
+    for (const c of project.choices) {
+      if (c.type === "route_to_call") latest.set(c.decision, c.direct);
+    }
+    const set = new Set<string>();
+    for (const [id, direct] of latest) {
+      if (direct) set.add(id);
+    }
+    return set;
+  }, [project.choices]);
   const [includeSketches, setIncludeSketches] = useState(
     Boolean(plan.visualDecision)
   );
@@ -276,16 +288,12 @@ export function AskClientView({
     !asyncRoundDone && (asyncQuickItems.length > 0 || hasVisualForAsync);
 
   function sendDirectToCall(id: string, title: string) {
-    setDirectCallIds((prev) => new Set(prev).add(id));
+    onRouteToCall(id, true);
     onToast(`${title} moved to call sheet`);
   }
 
   function restoreToQuickAsk(id: string) {
-    setDirectCallIds((prev) => {
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
+    onRouteToCall(id, false);
   }
 
   // Items specifically touched by the client's reply (or answered via the link)
@@ -941,10 +949,10 @@ export function AskClientView({
                       href={lastRawUrl}
                       target="_blank"
                       rel="noreferrer"
-                      aria-label="Open link in a new tab"
-                      className="br-press br-btn-subtle inline-flex items-center rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 text-[var(--text)]"
+                      className="br-press br-btn-subtle inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--text)]"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                      Open link
                     </a>
                   </div>
                 </div>
@@ -1512,7 +1520,7 @@ export function AskClientView({
                             }
                             className="br-press br-btn-ghost rounded-[6px] px-2.5 py-1.5 text-xs text-[var(--text-sec)]"
                           >
-                            Leave TBC
+                            Decide later
                           </button>
                         </div>
                       </div>

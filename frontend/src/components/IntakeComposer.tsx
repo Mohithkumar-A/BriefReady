@@ -197,7 +197,7 @@ export function IntakeComposer({
         )}
 
         <p className="mt-3 text-xs text-[var(--text-dim)]">
-          Stored in this browser. No sign-in required. Server mode uses paid-tier Gemini (no training).
+          Stays in this browser. No sign-up needed.
         </p>
       </form>
 

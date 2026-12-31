@@ -157,6 +157,13 @@ export const ChoiceSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     id: z.string(),
+    type: z.literal("route_to_call"),
+    decision: z.string(),
+    direct: z.boolean(),
+    createdAt: z.string(),
+  }),
+  z.object({
+    id: z.string(),
     type: z.literal("visual_trait_mark"),
     sketchId: z.string(),
     traitId: z.string(),

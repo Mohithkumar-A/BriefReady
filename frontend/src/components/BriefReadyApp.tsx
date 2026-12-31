@@ -327,6 +327,7 @@ function StepPage({
         onResolveConflict={actions.resolveConflict}
         onCreateLink={actions.createLink}
         onRevokeLink={actions.deleteLink}
+        onRouteToCall={actions.routeToCall}
         onToast={say}
       />
     );

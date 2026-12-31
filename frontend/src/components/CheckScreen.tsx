@@ -219,6 +219,9 @@ export function CheckScreen({
 
       <aside aria-label="What your client wrote" className="max-lg:hidden">
         <div className="sticky top-[52px] max-h-[calc(100dvh-52px)] overflow-y-auto px-6 py-8 xl:px-10">
+          <p className="mb-4 text-xs text-dim">
+            Click any underlined phrase to jump to that point.
+          </p>
           <Words project={project} derived={derived} lit={lit} onPick={openRow} />
         </div>
       </aside>

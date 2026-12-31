@@ -99,6 +99,10 @@ export function useProjectActions(projectId: string) {
         choose(projectId, { type: "ask_client", decision, include });
       },
 
+      routeToCall(decision: string, direct: boolean) {
+        choose(projectId, { type: "route_to_call", decision, direct });
+      },
+
       /** Takes back every choice made after this moment about one point. */
       undoSince(known: Set<string>, decision: string) {
         change(projectId, (p) => ({
