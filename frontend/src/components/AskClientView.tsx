@@ -81,6 +81,7 @@ export function AskClientView({
   const [stage, setStage] = useState<Stage>(initialStage);
   const [stageDir, setStageDir] = useState<"forward" | "back">("forward");
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
+  const [directCallIds, setDirectCallIds] = useState<Set<string>>(() => new Set());
   const [includeSketches, setIncludeSketches] = useState(
     Boolean(plan.visualDecision)
   );
@@ -117,10 +118,22 @@ export function AskClientView({
 
   const activeLinks = project.clientLinks.filter((l) => !l.revokedAt);
   const answeredLinks = activeLinks.filter((l) => Boolean(l.submittedAt));
-  const selectedQuick = plan.quickItems.filter(
+
+  // Split quick items between async (Link / WhatsApp) and directly routed to Call Sheet
+  const asyncQuickItems = plan.quickItems.filter(
+    (q) => !directCallIds.has(q.decision.id)
+  );
+  const directQuickItems = plan.quickItems.filter((q) =>
+    directCallIds.has(q.decision.id)
+  );
+  const visualSentDirect = Boolean(
+    plan.visualDecision && directCallIds.has(plan.visualDecision.id)
+  );
+  const selectedQuick = asyncQuickItems.filter(
     (q) => !excludedIds.has(q.decision.id)
   );
-  const willSendSketches = Boolean(plan.visualDecision) && includeSketches;
+  const willSendSketches =
+    Boolean(plan.visualDecision) && !visualSentDirect && includeSketches;
   const replyWarnings = useMemo(() => detectSensitiveData(replyText), [replyText]);
   const callWarnings = useMemo(
     () => detectSensitiveData(callNotesText),
@@ -130,10 +143,28 @@ export function AskClientView({
   // Single-pass async lock: once a reply is checked or call notes are saved, the flow stays forward.
   const asyncRoundDone =
     plan.hasFollowUpReply || plan.hasSubmittedLink || Boolean(replySnapshot);
-  const heldForCallCount = plan.conflictItems.length + plan.callItems.length;
+  const heldForCallCount =
+    plan.conflictItems.length +
+    plan.callItems.length +
+    directQuickItems.length +
+    (visualSentDirect ? 1 : 0);
   const allSettled = plan.totalOpen === 0;
+  const hasVisualForAsync = Boolean(plan.visualDecision) && !visualSentDirect;
   const canDoQuickStage =
-    !asyncRoundDone && (plan.quickItems.length > 0 || Boolean(plan.visualDecision));
+    !asyncRoundDone && (asyncQuickItems.length > 0 || hasVisualForAsync);
+
+  function sendDirectToCall(id: string, title: string) {
+    setDirectCallIds((prev) => new Set(prev).add(id));
+    onToast(`${title} moved to call sheet`);
+  }
+
+  function restoreToQuickAsk(id: string) {
+    setDirectCallIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }
 
   // Items specifically touched by the client's reply (or answered via the link)
   const touchedDecisions = useMemo<DecisionView[]>(() => {
@@ -181,16 +212,22 @@ export function AskClientView({
     ? [
         {
           decision: plan.visualDecision,
-          question:
-            "Send the client link with 3 layout sketches, or talk through visual references on the call.",
-          reason: "Visual",
+          question: visualSentDirect
+            ? "Talk through visual style and reference examples on the call."
+            : "Send the client link with 3 layout sketches, or talk through visual references on the call.",
+          reason: visualSentDirect ? "Direct to call" : "Visual",
         },
       ]
     : [];
 
-  const stage3Items = [
+  const stage3Items: CallItem[] = [
     ...plan.callItems,
-    ...plan.quickItems.map((q) => ({
+    ...directQuickItems.map((q) => ({
+      decision: q.decision,
+      question: q.question,
+      reason: "Direct to call" as const,
+    })),
+    ...asyncQuickItems.map((q) => ({
       decision: q.decision,
       question: q.question,
       reason: "Still open" as const,
@@ -218,17 +255,20 @@ export function AskClientView({
 
   // WhatsApp / email copy text — easy questions only, link attached if created
   const builtMessage = useMemo(() => {
+    const chosen = plan.quickItems.filter(
+      (q) => !directCallIds.has(q.decision.id) && !excludedIds.has(q.decision.id)
+    );
     const lines: string[] = [];
-    if (selectedQuick.length === 0 && !willSendSketches) {
+    if (chosen.length === 0 && !willSendSketches) {
       return "Select at least one quick question or create a link with sketches.";
     }
-    if (selectedQuick.length > 0) {
+    if (chosen.length > 0) {
       lines.push(
-        selectedQuick.length === 1
+        chosen.length === 1
           ? "Hi! Before I quote, one quick question:"
-          : `Hi! Before I quote, ${selectedQuick.length} quick questions:`
+          : `Hi! Before I quote, ${chosen.length} quick questions:`
       );
-      selectedQuick.forEach((q, idx) => {
+      chosen.forEach((q, idx) => {
         lines.push(`${idx + 1}. ${q.question}`);
       });
     } else {
@@ -248,7 +288,7 @@ export function AskClientView({
       lines.push("Create the client link above to include the 3 layout sketches.");
     }
     return lines.join("\n");
-  }, [selectedQuick, willSendSketches, lastRawUrl]);
+  }, [plan.quickItems, directCallIds, excludedIds, willSendSketches, lastRawUrl]);
 
   async function copyToClipboard(
     text: string,
@@ -386,10 +426,10 @@ export function AskClientView({
               {asyncRoundDone
                 ? "Round done"
                 : canDoQuickStage
-                  ? plan.quickItems.length > 0
-                    ? `${plan.quickItems.length} Qs${plan.visualDecision ? " + visual" : ""}`
+                  ? asyncQuickItems.length > 0
+                    ? `${asyncQuickItems.length} Qs${hasVisualForAsync ? " + visual" : ""}`
                     : "1 visual"
-                  : "Skipped"}
+                  : "All on call"}
             </span>
           </button>
 
@@ -524,14 +564,17 @@ export function AskClientView({
                 </span>
               </div>
 
-              {plan.quickItems.length > 0 && (
+              {asyncQuickItems.length > 0 && (
                 <ul className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-                  {plan.quickItems.map(({ decision, question, answerHint }) => {
+                  {asyncQuickItems.map(({ decision, question, answerHint }) => {
                     const included = !excludedIds.has(decision.id);
                     return (
-                      <li key={decision.id}>
+                      <li
+                        key={decision.id}
+                        className="flex items-start justify-between gap-3 py-3"
+                      >
                         <label
-                          className={`flex cursor-pointer items-start gap-3 py-3 transition-opacity duration-150 ${
+                          className={`flex min-w-0 flex-1 cursor-pointer items-start gap-3 transition-opacity duration-150 ${
                             included ? "" : "opacity-60"
                           }`}
                         >
@@ -555,38 +598,63 @@ export function AskClientView({
                             </span>
                           </span>
                         </label>
+                        <button
+                          type="button"
+                          onClick={() => sendDirectToCall(decision.id, decision.title)}
+                          className="br-press br-btn-ghost mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-dim)]"
+                        >
+                          <Phone className="h-3 w-3" strokeWidth={1.75} />
+                          <span className="hidden sm:inline">Send to call</span>
+                          <span className="sm:hidden">Call</span>
+                        </button>
                       </li>
                     );
                   })}
                 </ul>
               )}
 
-              {plan.visualDecision && (
-                <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-[9px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-3">
-                  <input
-                    type="checkbox"
-                    checked={includeSketches}
-                    onChange={(e) => setIncludeSketches(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-start gap-2 text-[13.5px] leading-snug font-medium text-[var(--text)]">
-                      <Layers
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-light)]"
-                        strokeWidth={1.75}
-                      />
-                      <span>
-                        3 layout sketches for &ldquo;{plan.visualDecision.title}&rdquo;
+              {hasVisualForAsync && plan.visualDecision && (
+                <div className="mt-4 flex items-start justify-between gap-3 rounded-[9px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-3">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={includeSketches}
+                      onChange={(e) => setIncludeSketches(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-start gap-2 text-[13.5px] leading-snug font-medium text-[var(--text)]">
+                        <Layers
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-light)]"
+                          strokeWidth={1.75}
+                        />
+                        <span>
+                          3 layout sketches for &ldquo;{plan.visualDecision.title}&rdquo;
+                        </span>
+                        <span className="rounded-full border border-[var(--warn-border)] bg-[var(--bg-well)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-light)]">
+                          Link only
+                        </span>
                       </span>
-                      <span className="rounded-full border border-[var(--warn-border)] bg-[var(--bg-well)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-light)]">
-                        Link only
+                      <span className="mt-0.5 block text-xs text-[var(--text-soft)]">
+                        Client picks traits to keep or avoid inside the link.
                       </span>
                     </span>
-                    <span className="mt-0.5 block text-xs text-[var(--text-soft)]">
-                      Client picks traits to keep or avoid inside the link.
-                    </span>
-                  </span>
-                </label>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendDirectToCall(
+                        plan.visualDecision!.id,
+                        plan.visualDecision!.title
+                      )
+                    }
+                    className="br-press br-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-soft)]"
+                  >
+                    <Phone className="h-3 w-3" strokeWidth={1.75} />
+                    <span className="hidden sm:inline">Send to call</span>
+                    <span className="sm:hidden">Call</span>
+                  </button>
+                </div>
               )}
 
               <div className="mt-5 flex flex-wrap items-center gap-2.5">
@@ -712,25 +780,44 @@ export function AskClientView({
               )}
 
               {heldForCallCount > 0 && (
-                <p className="mt-4 border-t border-[var(--border)] pt-3.5 text-xs text-[var(--text-sec)]">
-                  Held for the call sheet if still open:{" "}
-                  {plan.conflictItems.length > 0 && (
-                    <strong className="font-medium text-[var(--danger)]">
-                      {plan.conflictItems.length}{" "}
-                      {plan.conflictItems.length === 1 ? "conflict" : "conflicts"}
-                    </strong>
-                  )}
-                  {plan.conflictItems.length > 0 && plan.callItems.length > 0 && " · "}
-                  {plan.callItems.length > 0 && (
-                    <strong className="font-medium text-[var(--text)]">
-                      {plan.callItems.length}{" "}
-                      {plan.callItems.length === 1
-                        ? "detailed topic"
-                        : "detailed topics"}
-                    </strong>
-                  )}
-                  .
-                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3.5 text-xs text-[var(--text-sec)]">
+                  <p>
+                    On the call sheet:{" "}
+                    {plan.conflictItems.length > 0 && (
+                      <strong className="font-medium text-[var(--danger)]">
+                        {plan.conflictItems.length}{" "}
+                        {plan.conflictItems.length === 1 ? "conflict" : "conflicts"}
+                      </strong>
+                    )}
+                    {plan.conflictItems.length > 0 &&
+                      (plan.callItems.length > 0 || directQuickItems.length > 0 || visualSentDirect) &&
+                      " · "}
+                    {plan.callItems.length > 0 && (
+                      <strong className="font-medium text-[var(--text)]">
+                        {plan.callItems.length}{" "}
+                        {plan.callItems.length === 1
+                          ? "detailed topic"
+                          : "detailed topics"}
+                      </strong>
+                    )}
+                    {plan.callItems.length > 0 &&
+                      (directQuickItems.length > 0 || visualSentDirect) &&
+                      " · "}
+                    {(directQuickItems.length > 0 || visualSentDirect) && (
+                      <strong className="font-medium text-[var(--accent-light)]">
+                        {directQuickItems.length + (visualSentDirect ? 1 : 0)} moved directly
+                      </strong>
+                    )}
+                    .
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => goStage("call")}
+                    className="br-press font-medium text-[var(--text-soft)] hover:text-[var(--text)]"
+                  >
+                    View call sheet →
+                  </button>
+                </div>
               )}
             </section>
           )}
@@ -1022,6 +1109,23 @@ export function AskClientView({
             callConfirmedDelta={callSnapshot ? callConfirmedDelta : null}
           />
 
+          {/* Post-call escape hatch when some items remain open */}
+          {callSnapshot !== null && !allSettled && (
+            <div className="br-no-print flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-3 text-[13px]">
+              <span className="text-[var(--text)]">
+                Call notes saved — <strong>{stage3Count}</strong> still open. Settle them below or finish editing in the brief.
+              </span>
+              <button
+                type="button"
+                onClick={onGoToBrief}
+                className="br-press br-btn-subtle inline-flex shrink-0 items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
+              >
+                Open brief
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </button>
+            </div>
+          )}
+
           {allSettled ? (
             <section className="br-no-print rounded-[12px] border border-[var(--ok-border)] bg-[var(--ok-bg)] p-6 text-center">
               <CheckCircle2
@@ -1185,37 +1289,52 @@ export function AskClientView({
 
                 {stage3Items.length > 0 && (
                   <ul className="mt-4 divide-y divide-[var(--border)] rounded-[9px] bg-[var(--bg-well)]/75 px-3.5">
-                    {stage3Items.map(({ decision, question, reason }) => (
-                      <li key={decision.id} className="py-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[13.5px] font-medium text-[var(--text)]">
-                            {decision.title}
-                          </span>
-                          <span
-                            className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
-                            style={{
-                              borderColor:
-                                reason === "Visual"
-                                  ? "var(--warn-border)"
-                                  : "var(--border)",
-                              backgroundColor:
-                                reason === "Visual"
-                                  ? "var(--warn-bg)"
-                                  : "var(--surface)",
-                              color:
-                                reason === "Visual"
-                                  ? "var(--accent-light)"
-                                  : "var(--text-sec)",
-                            }}
-                          >
-                            {reason}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-[13px] leading-snug text-[var(--text-sec)]">
-                          {question}
-                        </p>
-                      </li>
-                    ))}
+                    {stage3Items.map(({ decision, question, reason }) => {
+                      const canMoveBack =
+                        reason === "Direct to call" && !asyncRoundDone;
+                      return (
+                        <li key={decision.id} className="py-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[13.5px] font-medium text-[var(--text)]">
+                                {decision.title}
+                              </span>
+                              <span
+                                className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                                style={{
+                                  borderColor:
+                                    reason === "Visual" || reason === "Direct to call"
+                                      ? "var(--warn-border)"
+                                      : "var(--border)",
+                                  backgroundColor:
+                                    reason === "Visual" || reason === "Direct to call"
+                                      ? "var(--warn-bg)"
+                                      : "var(--surface)",
+                                  color:
+                                    reason === "Visual" || reason === "Direct to call"
+                                      ? "var(--accent-light)"
+                                      : "var(--text-sec)",
+                                }}
+                              >
+                                {reason}
+                              </span>
+                            </div>
+                            {canMoveBack && (
+                              <button
+                                type="button"
+                                onClick={() => restoreToQuickAsk(decision.id)}
+                                className="br-press text-[11.5px] font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
+                              >
+                                Move to ask
+                              </button>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[13px] leading-snug text-[var(--text-sec)]">
+                            {question}
+                          </p>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </section>
@@ -1368,7 +1487,7 @@ export function AskClientView({
               onClick={onGoToBrief}
               className="br-press inline-flex items-center gap-2 rounded-[9px] bg-[#f5f5f4] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] hover:bg-white"
             >
-              {allSettled ? "Open final brief" : "Open brief (keep remaining TBC)"}
+              {allSettled ? "Open final brief" : "Open brief & edit remaining"}
               <ArrowRight className="h-4 w-4" strokeWidth={2} />
             </button>
           </div>
@@ -1396,8 +1515,9 @@ function VisualScopeSummary({
 }) {
   const total = Math.max(1, confirmed.length + ruledOut + conflicts + forCall);
   const settledPct = Math.round(((confirmed.length + ruledOut) / total) * 100);
-  const shownChips = confirmed.slice(0, 4);
-  const extraCount = confirmed.length - shownChips.length;
+  const [showAll, setShowAll] = useState(false);
+  const visibleConfirmed = showAll ? confirmed : confirmed.slice(0, 4);
+  const hiddenCount = confirmed.length - 4;
 
   return (
     <section
@@ -1523,23 +1643,43 @@ function VisualScopeSummary({
         </div>
       </div>
 
-      {/* Compact topic pills for confirmed items (no verbose checklist dump) */}
+      {/* Compact confirmed list (glanceable, no full review controls) */}
       {confirmed.length > 0 && (
-        <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
-          {shownChips.map((d) => (
-            <span
-              key={d.id}
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--ok-border)] bg-[var(--ok-bg)] px-2.5 py-0.5 text-[11.5px] text-[var(--text-soft)]"
-            >
-              <Check className="h-3 w-3 shrink-0" style={{ color: "var(--ok)" }} strokeWidth={2.5} />
-              {d.title}
-            </span>
-          ))}
-          {extraCount > 0 && (
-            <span className="rounded-full bg-[var(--bg-well)] px-2.5 py-0.5 text-[11.5px] text-[var(--text-dim)]">
-              +{extraCount} more
-            </span>
-          )}
+        <div className="mt-4 border-t border-[var(--border)] pt-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[var(--text-sec)]">
+              Confirmed ({confirmed.length})
+            </p>
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAll((v) => !v)}
+                className="text-[11.5px] font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
+              >
+                {showAll ? "Show less" : `Show all ${confirmed.length}`}
+              </button>
+            )}
+          </div>
+          <ul className="mt-2 divide-y divide-[var(--border)] rounded-[9px] bg-[var(--bg-well)]/75 px-3">
+            {visibleConfirmed.map((d) => (
+              <li
+                key={d.id}
+                className="flex items-baseline justify-between gap-3 py-2 text-[12.5px]"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-[var(--text-sec)]">
+                  <Check
+                    className="h-3 w-3 shrink-0"
+                    style={{ color: "var(--ok)" }}
+                    strokeWidth={2.5}
+                  />
+                  {d.title}
+                </span>
+                <span className="min-w-0 truncate text-right font-medium text-[var(--text)]">
+                  {d.briefLine}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </section>

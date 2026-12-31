@@ -97,15 +97,22 @@ export function formatBriefMarkdown(
       ...section.ids.map((id) => byId.get(id)).filter((d) => d !== undefined),
       ...custom,
     ].filter((d) => d.status !== "ruled_out");
-    out.push("", ...rows.map(decisionLine));
-
-    if (i === 0) {
-      const { liked, disliked } = derived.visualTraits;
-      if (liked.length > 0) out.push(`- **Likes:** ${liked.map((t) => t.label).join(", ")}`);
-      if (disliked.length > 0) {
-        out.push(`- **Wants to avoid:** ${disliked.map((t) => t.label).join(", ")}`);
-      }
-    }
+    out.push(
+      "",
+      ...rows.flatMap((d) => {
+        const line = decisionLine(d);
+        if (d.id !== "look_and_feel") return [line];
+        const { liked, disliked } = derived.visualTraits;
+        const extras: string[] = [];
+        if (liked.length > 0) {
+          extras.push(`  - Keep: ${liked.map((t) => t.label).join(", ")}`);
+        }
+        if (disliked.length > 0) {
+          extras.push(`  - Avoid: ${disliked.map((t) => t.label).join(", ")}`);
+        }
+        return [line, ...extras];
+      })
+    );
   });
 
   out.push(

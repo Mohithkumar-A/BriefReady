@@ -167,18 +167,31 @@ function BriefFieldRow({
   d,
   draftValue,
   isFirst,
+  visualTraits,
   onChangeDraft,
   onCommit,
 }: {
   d: DecisionView;
   draftValue: string | undefined;
   isFirst: boolean;
+  visualTraits?: DerivedProject["visualTraits"];
   onChangeDraft: (id: string, val: string) => void;
   onCommit: (d: DecisionView) => void;
 }) {
   const isConflict = Boolean(d.conflict && !d.conflict.resolved);
   const isConfirmed = d.status === "confirmed";
   const isOpen = d.status === "unclear" || d.status === "missing";
+  const likedTraits = visualTraits?.liked ?? [];
+  const avoidedTraits = visualTraits?.disliked ?? [];
+  const hasTraits = likedTraits.length > 0 || avoidedTraits.length > 0;
+  const traitSummary = hasTraits
+    ? [
+        likedTraits.length > 0 ? `${likedTraits.length} to keep` : null,
+        avoidedTraits.length > 0 ? `${avoidedTraits.length} to avoid` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
 
   const value =
     draftValue !== undefined
@@ -189,9 +202,11 @@ function BriefFieldRow({
 
   const placeholder = isConflict
     ? `Pick final answer ("${d.conflict!.findingA.quote}" vs "${d.conflict!.findingB.quote}")`
-    : d.status === "unclear" && d.originalQuote
-      ? `Clarify "${d.originalQuote}" — click to type…`
-      : "To be confirmed — click to fill…";
+    : traitSummary
+      ? `Visual direction (${traitSummary}) — click to add summary…`
+      : d.status === "unclear" && d.originalQuote
+        ? `Clarify "${d.originalQuote}" — click to type…`
+        : "To be confirmed — click to fill…";
 
   return (
     <div
@@ -254,10 +269,15 @@ function BriefFieldRow({
               {d.sourceBadge}
             </span>
           )}
-          {!isConflict && d.status === "unclear" && !d.originalQuote && (
+          {!isConflict && d.status === "unclear" && !d.originalQuote && !hasTraits && (
             <span style={{ color: "var(--doc-warn)" }}>Needs clarification</span>
           )}
-          {d.status === "missing" && !d.editedText && (
+          {hasTraits && (
+            <span className="font-medium" style={{ color: "var(--doc-ok)" }}>
+              From client sketches
+            </span>
+          )}
+          {d.status === "missing" && !d.editedText && !hasTraits && (
             <span>Not mentioned in request</span>
           )}
           {!isConflict && !isOpen && d.alsoUnclear.length > 0 && (
@@ -266,6 +286,37 @@ function BriefFieldRow({
             </span>
           )}
         </div>
+
+        {/* Inline visual direction tags drawn from layout sketches */}
+        {hasTraits && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 px-1">
+            {likedTraits.map((t) => (
+              <span
+                key={`${t.sketchId}:${t.traitId}`}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+                style={{
+                  backgroundColor: "var(--doc-ok-bg)",
+                  color: "var(--doc-ok)",
+                }}
+              >
+                <Check className="h-3 w-3 shrink-0" strokeWidth={2.5} />
+                {t.label}
+              </span>
+            ))}
+            {avoidedTraits.map((t) => (
+              <span
+                key={`${t.sketchId}:${t.traitId}`}
+                className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+                style={{
+                  backgroundColor: "var(--doc-danger-bg)",
+                  color: "var(--doc-danger)",
+                }}
+              >
+                Avoid: {t.label}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -700,41 +751,13 @@ export function BriefView({
                     d={d}
                     draftValue={inlineDrafts[d.id]}
                     isFirst={i === 0}
+                    visualTraits={
+                      d.id === "look_and_feel" ? derived.visualTraits : undefined
+                    }
                     onChangeDraft={handleChangeDraft}
                     onCommit={handleCommitDraft}
                   />
                 ))}
-              </div>
-            )}
-            {(derived.visualTraits.liked.length > 0 ||
-              derived.visualTraits.disliked.length > 0) && (
-              <div className="mt-3 grid gap-2.5 px-2 sm:grid-cols-2">
-                <div
-                  className="rounded-[7px] p-3"
-                  style={{ backgroundColor: "var(--doc-ok-bg)" }}
-                >
-                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-ok)" }}>
-                    Visual traits to keep
-                  </p>
-                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
-                    {derived.visualTraits.liked.length > 0
-                      ? derived.visualTraits.liked.map((t) => t.label).join(", ")
-                      : "None marked"}
-                  </p>
-                </div>
-                <div
-                  className="rounded-[7px] p-3"
-                  style={{ backgroundColor: "var(--doc-danger-bg)" }}
-                >
-                  <p className="text-[11px] font-semibold uppercase" style={{ color: "var(--doc-danger)" }}>
-                    Visual traits to avoid
-                  </p>
-                  <p className="mt-1 text-[13px]" style={{ color: "var(--doc-text-soft)" }}>
-                    {derived.visualTraits.disliked.length > 0
-                      ? derived.visualTraits.disliked.map((t) => t.label).join(", ")
-                      : "None marked"}
-                  </p>
-                </div>
               </div>
             )}
           </section>

@@ -13,7 +13,7 @@ export interface QuickItem {
 export interface CallItem {
   decision: DecisionView;
   question: string;
-  reason: "Needs detail" | "Still open" | "Extra" | "Visual";
+  reason: "Needs detail" | "Still open" | "Extra" | "Visual" | "Direct to call";
 }
 
 export interface EscalationPlan {

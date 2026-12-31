@@ -14,6 +14,17 @@ const openConflict = (d: DecisionView) => (d.conflict && !d.conflict.resolved ? 
 const wantsLessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
+function visualSummary(traits: DerivedProject["visualTraits"]): string | null {
+  const parts: string[] = [];
+  if (traits.liked.length > 0) {
+    parts.push(`Like: ${traits.liked.map((t) => t.label).join(", ")}`);
+  }
+  if (traits.disliked.length > 0) {
+    parts.push(`Avoid: ${traits.disliked.map((t) => t.label).join(", ")}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 /**
  * The client's words beside the brief they become. One blank is open at a
  * time; answering it moves the words into the brief and opens the next blank.
@@ -36,11 +47,14 @@ export function CheckScreen({
   say: (text: string, undo?: () => void) => void;
 }) {
   const open = new Set(derived.openQuestions.map((q) => q.decision));
+  const visualText = visualSummary(derived.visualTraits);
+  const isOpen = (d: DecisionView) =>
+    open.has(d.id) && !(d.id === "look_and_feel" && visualText !== null);
   const included = derived.decisions.filter((d) => d.status !== "ruled_out" || d.answeredByPerson);
   const must = included.filter((d) => d.priority === "high");
   const rest = included.filter((d) => d.priority !== "high");
   const order = [...must, ...rest];
-  const toDo = (d: DecisionView) => open.has(d.id) && !d.queuedForClient;
+  const toDo = (d: DecisionView) => isOpen(d) && !d.queuedForClient;
 
   const [active, setActive] = useState<string | null>(() => order.find(toDo)?.id ?? null);
   const [stop, setStop] = useState<Stop | null>(() => (order.some(toDo) ? null : "end"));
@@ -58,8 +72,10 @@ export function CheckScreen({
       ? [conflict.findingA.id, conflict.findingB.id]
       : (current?.activeFindings ?? []).map((e) => e.finding.id)
   );
-  const blanks = order.filter((d) => open.has(d.id)).length;
-  const toAsk = derived.openQuestions.length;
+  const blanks = order.filter((d) => isOpen(d)).length;
+  const toAsk = derived.openQuestions.filter(
+    (q) => !(q.decision === "look_and_feel" && visualText !== null)
+  ).length;
 
   function openRow(id: string) {
     setStop(null);
@@ -148,6 +164,7 @@ export function CheckScreen({
           >
             <OpenBlank
               d={d}
+              visualText={d.id === "look_and_feel" ? visualText : null}
               first={order[0]?.id === d.id}
               onAnswer={(text, source) =>
                 answer(d, text, () => actions.setStatus(d.id, "confirmed", text), source)
@@ -169,7 +186,12 @@ export function CheckScreen({
           </li>
         ) : (
           <li key={d.id} id={`row-${d.id}`} className="scroll-mt-64 border-b border-ink-line lg:scroll-mt-20">
-            <Line d={d} open={open.has(d.id)} onOpen={() => openRow(d.id)} />
+            <Line
+              d={d}
+              open={isOpen(d)}
+              visualText={d.id === "look_and_feel" ? visualText : null}
+              onOpen={() => openRow(d.id)}
+            />
           </li>
         )
       )}
@@ -363,9 +385,21 @@ function PhoneWords({
 }
 
 /** A line of the brief at rest. Tapping it opens it again. */
-function Line({ d, open, onOpen }: { d: DecisionView; open: boolean; onOpen: () => void }) {
+function Line({
+  d,
+  open,
+  visualText,
+  onOpen,
+}: {
+  d: DecisionView;
+  open: boolean;
+  visualText: string | null;
+  onOpen: () => void;
+}) {
   const waiting = open && d.queuedForClient;
   const out = d.status === "ruled_out";
+  const fromClient =
+    !out && !open && (d.sourceBadge === "Confirmed by the client" || visualText !== null);
   return (
     <button
       type="button"
@@ -387,7 +421,16 @@ function Line({ d, open, onOpen }: { d: DecisionView; open: boolean; onOpen: () 
             <span className="blank my-2.5" aria-hidden="true" />
           </>
         ) : (
-          d.briefLine
+          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span>
+              {d.status === "confirmed" ? d.briefLine : visualText ?? d.briefLine}
+            </span>
+            {fromClient && (
+              <span className="text-xs font-medium text-ink-ok">
+                {d.status === "confirmed" ? "From client" : "From sketches"}
+              </span>
+            )}
+          </span>
         )}
       </span>
       <Pencil
@@ -400,7 +443,7 @@ function Line({ d, open, onOpen }: { d: DecisionView; open: boolean; onOpen: () 
 }
 
 /** What is known about this point, in one short sentence. */
-function known(d: DecisionView): string | null {
+function known(d: DecisionView, visualText: string | null): string | null {
   const c = openConflict(d);
   if (c) {
     return c.acrossTopics
@@ -408,12 +451,14 @@ function known(d: DecisionView): string | null {
       : null;
   }
   if (d.status === "confirmed" || d.status === "ruled_out") return null;
+  if (visualText) return `Client marked sketches — ${visualText}.`;
   if (d.quotes.length === 0) return "Your client did not mention this.";
   return `Your client only said ${d.quotes.map((q) => `“${q}”`).join(", ")}.`;
 }
 
 function OpenBlank({
   d,
+  visualText,
   first,
   onAnswer,
   onPick,
@@ -423,6 +468,7 @@ function OpenBlank({
   onSkip,
 }: {
   d: DecisionView;
+  visualText: string | null;
   first: boolean;
   onAnswer: (text: string, source: Element | null) => void;
   onPick: (side: "keep_a" | "keep_b", source: Element) => void;
@@ -436,7 +482,7 @@ function OpenBlank({
   const settled = d.status === "confirmed" ? d.briefLine : "";
   const [text, setText] = useState(settled);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const note = known(d);
+  const note = known(d, visualText);
   const ready = text.trim() !== "";
 
   return (
