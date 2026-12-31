@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareReadings, readBasic } from "./api";
+import { compareReadings, notesForPoints, readBasic } from "./api";
 import { titleFrom } from "./project";
 import { deriveProject } from "./derive";
 import { decision, makeProject, review } from "./testing";
@@ -212,5 +212,30 @@ describe("photos that arrive after the launch", () => {
     const ai = (line: number, quote: string, decision: string) => ({ line, quote, decision, reading: "stated" as const, label: quote });
     const { added } = compareReadings(text, [], [ai(1, "if the booking works properly", "booking_mode"), ai(2, "Photos abhi ready nahi hai", "content_owner")]);
     expect(added.map((f) => f.reading)).toEqual(["vague", "vague"]);
+  });
+});
+
+describe("notes and replies the AI only half understood", () => {
+  const ai = (line: number, quote: string, decision: string, reading: "stated" | "vague") => ({ line, quote, decision, reading, label: quote });
+
+  it("keeps a loosely filed call note as a remark", () => {
+    const notes = "Client prefers calls after 6 PM.\nInvoice in two parts.\nThey also want a gallery.\nDr Nair signs off.";
+    const lines = notesForPoints(notes, [
+      ai(1, "Client prefers calls after 6 PM", "post_launch_support", "vague"),
+      ai(2, "Invoice in two parts", "features", "vague"),
+      ai(3, "gallery", "features", "vague"),
+      ai(4, "Dr Nair signs off", "approver", "stated"),
+    ]);
+    expect([...lines].sort()).toEqual([3, 4]);
+  });
+
+  it("does not take online payments for a way to pay, or a promise to call for a date", () => {
+    const text = "We need online payments.\nI will tell you the launch date on Monday.\nCash on delivery only.";
+    const { added } = compareReadings(text, [], [
+      ai(1, "We need online payments", "shop_payment_delivery", "stated"),
+      ai(2, "I will tell you the launch date on Monday", "deadline", "vague"),
+      ai(3, "Cash on delivery only", "shop_payment_delivery", "stated"),
+    ]);
+    expect(added.map((f) => [f.line, f.reading])).toEqual([[1, "vague"], [3, "stated"]]);
   });
 });

@@ -17,7 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
-import { linesFound, Reading } from "@/lib/api";
+import { notesForPoints, Reading } from "@/lib/api";
 import {
   buildEscalationPlan,
   CallItem,
@@ -640,7 +640,7 @@ export function AskClientView({
       const whole = segments.join("\n");
       const reading = await onRead(whole);
       setBusy(null);
-      const found = linesFound(whole, reading.findings);
+      const found = notesForPoints(whole, reading.findings);
       const newLine = new Map<number, number>();
       segments.forEach((seg, i) => {
         if (!found.has(i + 1)) remarkLines.push(seg);

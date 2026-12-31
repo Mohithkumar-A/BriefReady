@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.3 (2027-01-01)
+
+- **Call notes are never lost:** a note that fits no point of the brief is always kept under Remarks.
+- "We need online payments" no longer settles how customers pay, and "I will tell you the date on Monday" is not taken for a deadline.
+
 ## 2.2.2 (2027-01-01)
 
 Fixes from testing on a real Android phone.

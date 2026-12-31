@@ -341,6 +341,8 @@ const EVIDENCE: Record<string, RegExp> = {
     /\d|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:today|tonight|tomorrow|days?|weeks?|weekend|fortnight|months?|quarter|years?|summer|winter|spring|monsoon|season|diwali|deepavali|pongal|holi|eid|onam|navratri|christmas|asap|immediately|kal|aaj|din|hafte|hafta|mahine|mahina|saal|tak|pehle|naal|vaaram|maasam|kulla)\b/i,
   look_and_feel:
     /#[0-9a-f]{3,6}\b|https?:|\.(?:com|in|org|net)\b|\b(?:colou?rs?|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|gold(?:en)?|silver|brown|beige|cream|maroon|navy|teal|dark|fonts?|serif|logo|brand|theme|like|similar|same\s+as)\b/i,
+  shop_payment_delivery:
+    /\b(?:upi|cards?|cash|cod|razorpay|stripe|paytm|g-?pay|google\s+pay|phone\s?pe|paypal|net\s?banking|bank|courier\w*|ship\w*|deliver\w*|pick-?\s?up|post(?:al)?)\b/i,
   booking_mode:
     /\b(?:forms?|requests?|calendars?|slots?|live|real[\s-]?time|instant\w*|automatic\w*|approv\w*|confirm\w*|call\w*|phone|whats\s?app|manual\w*|google|calendly)\b/i,
   budget:

@@ -40,6 +40,15 @@ export type Reading = { findings: Found[]; source: "ai" | "basic" };
 
 const asMessage = (text: string) => ({ id: "", rawText: text }) as Message;
 
+/**
+ * The call notes that change a point of the brief. A note the AI only loosely
+ * tied to a topic is not one of them: it is kept word for word as a remark.
+ */
+export function notesForPoints(text: string, findings: Found[]): Set<number> {
+  const firm = findings.filter((f) => f.reading !== "vague");
+  return new Set([...linesFound(text, readBasic(text).findings), ...linesFound(text, firm)]);
+}
+
 /** The lines on which these phrases really are, by the app's own rules. */
 export function linesFound(text: string, findings: Found[]): Set<number> {
   return new Set(ingestFindingInputs(findings, asMessage(text), "ai", () => "").stored.map((f) => f.line));
@@ -79,6 +88,8 @@ export function compareReadings(text: string, basic: Found[], ai: Found[]): Seco
     if (!at) continue;
     const line = splitLines(text)[at.line - 1];
     if (at.decision === "budget" && isPriceNotBudget(line, at.startOffset, at.endOffset)) continue;
+    // "I will tell you the date on Monday" is not a date for the work.
+    if (at.decision === "deadline" && /\b(?:tell|inform|let\s+you\s+know|get\s+back|update\s+you|decide)\b/i.test(at.quote)) continue;
     if (at.decision === "deadline" && materialDate(line, at.startOffset, at.endOffset)) continue;
     const same = known.filter(
       (k) =>
