@@ -14,7 +14,7 @@ import { CopyButton, StepHeading } from "./ui";
 type State =
   | { status: "loading" }
   | { status: "closed" }
-  | { status: "done" }
+  | { status: "done"; callRequested?: boolean }
   | { status: "failed"; answers: string }
   | { status: "ready"; project: Project; link: ClientLink };
 
@@ -59,8 +59,17 @@ export function ClientLinkPage() {
 
   if (state.status === "done") {
     return (
-      <Notice title="Thank you, your answers are saved" done>
-        You can close this page now.
+      <Notice
+        title={
+          state.callRequested
+            ? "Saved — we’ll cover the rest on a quick call"
+            : "Thank you, your answers are saved"
+        }
+        done
+      >
+        {state.callRequested
+          ? "Your answers are saved and the skipped questions have been moved to the call sheet. You can close this page now."
+          : "You can close this page now."}
       </Notice>
     );
   }
@@ -82,12 +91,12 @@ export function ClientLinkPage() {
       projectTitle={project.title}
       questions={clientQuestions(deriveProject(project), link.questionDecisions)}
       includeSketches={link.includeSketches}
-      onSubmit={(answers, traits) => {
-        saveClientAnswers(project.id, link.id, answers, traits);
+      onSubmit={(answers, traits, options) => {
+        saveClientAnswers(project.id, link.id, answers, traits, options);
         setState(
           workspace.getSnapshot().saveFailed
             ? { status: "failed", answers: answers.map((a) => a.text).join("\n") }
-            : { status: "done" }
+            : { status: "done", callRequested: options?.requestCall }
         );
       }}
     />

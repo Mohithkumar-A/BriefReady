@@ -24,6 +24,11 @@ type NewChoice = Choice extends infer C
 export type Stance = "like" | "dislike" | "neutral";
 export type TraitMap = Record<string, Record<string, Stance>>;
 export type ClientAnswer = { decision: string; text: string };
+export type SaveClientOptions = {
+  requestCall?: boolean;
+  skippedDecisions?: string[];
+  clientNote?: string;
+};
 
 const LINK_DAYS = 14;
 
@@ -52,10 +57,14 @@ export function saveClientAnswers(
   projectId: string,
   linkId: string,
   answers: ClientAnswer[],
-  traits: TraitMap
+  traits: TraitMap,
+  options?: SaveClientOptions
 ): void {
-  choose(
-    projectId,
+  const skipped =
+    options?.requestCall && options.skippedDecisions?.length
+      ? Array.from(new Set(options.skippedDecisions))
+      : [];
+  const nextChoices: NewChoice[] = [
     ...answers.map((a): NewChoice => ({
       type: "client_confirm_answer",
       decision: a.decision,
@@ -69,12 +78,24 @@ export function saveClientAnswers(
         stance,
         actor: "client",
       }))
-    )
-  );
+    ),
+    ...skipped.map((decision): NewChoice => ({
+      type: "route_to_call",
+      decision,
+      direct: true,
+    })),
+  ];
+  if (nextChoices.length > 0) choose(projectId, ...nextChoices);
   change(projectId, (p) => ({
     ...p,
     clientLinks: p.clientLinks.map((l) =>
-      l.id === linkId ? { ...l, submittedAt: new Date().toISOString() } : l
+      l.id === linkId
+        ? {
+            ...l,
+            submittedAt: new Date().toISOString(),
+            ...(options?.clientNote ? { clientNote: options.clientNote } : {}),
+          }
+        : l
     ),
   }));
 }
@@ -227,8 +248,13 @@ export function useProjectActions(projectId: string) {
         }));
       },
 
-      submitClientAnswers(linkId: string, answers: ClientAnswer[], traits: TraitMap) {
-        saveClientAnswers(projectId, linkId, answers, traits);
+      submitClientAnswers(
+        linkId: string,
+        answers: ClientAnswer[],
+        traits: TraitMap,
+        options?: SaveClientOptions
+      ) {
+        saveClientAnswers(projectId, linkId, answers, traits, options);
       },
 
       markTrait(sketchId: string, traitId: string, stance: Stance) {

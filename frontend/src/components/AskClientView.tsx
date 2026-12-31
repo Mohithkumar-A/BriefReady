@@ -261,6 +261,7 @@ export function AskClientView({
 
   const activeLinks = project.clientLinks.filter((l) => !l.revokedAt);
   const answeredLinks = activeLinks.filter((l) => Boolean(l.submittedAt));
+  const callRequestedFromLink = answeredLinks.find((l) => Boolean(l.clientNote));
 
   // Split quick items between async (Link / WhatsApp) and directly routed to Call Sheet
   const asyncQuickItems = plan.quickItems.filter(
@@ -993,6 +994,18 @@ export function AskClientView({
                         ) : (
                           <span className="text-[var(--text-dim)]">Waiting</span>
                         )}
+                        {link.clientNote && (
+                          <span
+                            className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                            style={{
+                              borderColor: "var(--warn-border)",
+                              backgroundColor: "var(--warn-bg)",
+                              color: "var(--accent-light)",
+                            }}
+                          >
+                            Call requested
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1434,6 +1447,19 @@ export function AskClientView({
                     <p className="br-no-print mt-1 text-[13px] text-[var(--text-sec)]">
                       Fill in answers during the call, then validate to update the brief.
                     </p>
+                    {callRequestedFromLink?.clientNote && (
+                      <p
+                        className="br-no-print mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium"
+                        style={{
+                          borderColor: "var(--warn-border)",
+                          backgroundColor: "var(--warn-bg)",
+                          color: "var(--accent-light)",
+                        }}
+                      >
+                        <Phone className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        {callRequestedFromLink.clientNote}
+                      </p>
+                    )}
                     <p className="br-print-only mt-1 text-xs">
                       {project.title} · {derived.readinessLabel}
                     </p>

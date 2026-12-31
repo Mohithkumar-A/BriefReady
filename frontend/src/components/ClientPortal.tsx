@@ -4,16 +4,16 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  CheckCircle2,
   Minus,
   Pencil,
+  Phone,
   Plus,
-  ThumbsDown,
-  ThumbsUp,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DerivedProject } from "@/lib/schema";
 import { LAYOUT_SKETCHES, LayoutSketch } from "@/lib/sketches";
-import { ClientAnswer, Stance, TraitMap } from "./useProjectActions";
+import { ClientAnswer, SaveClientOptions, TraitMap } from "./useProjectActions";
 import { SketchWireframe } from "./VisualSketchCard";
 import { StepHeading } from "./ui";
 
@@ -52,8 +52,15 @@ type Card =
   | { kind: "picture" }
   | { kind: "review" };
 
-/** Friendly non-technical choices for yes/no & preset questions. */
-const QUIZ_OPTIONS: Record<string, Array<{ label: string; hint?: string; value: string }>> = {
+interface OptionItem {
+  label: string;
+  hint?: string;
+  value: string;
+  recommended?: boolean;
+}
+
+/** Clean numbered options for choice-based questions (only genuinely standard picks marked Recommended). */
+const OPTION_SETS: Record<string, OptionItem[]> = {
   hosting_accounts: [
     {
       label: "Yes, I already have both",
@@ -67,60 +74,76 @@ const QUIZ_OPTIONS: Record<string, Array<{ label: string; hint?: string; value: 
     },
     {
       label: "No — please set both up for me",
-      hint: "We’ll handle the setup",
+      hint: "We will handle the setup",
       value: "Please set these up for me",
     },
   ],
   post_launch_support: [
     {
-      label: "Yes — keep it updated for me",
-      hint: "Ongoing edits & checks",
+      label: "Just hand it over with a short training",
+      hint: "So you can update things yourself",
+      value: "Just hand it over with a short training",
+      recommended: true,
+    },
+    {
+      label: "Yes, please include ongoing upkeep",
+      hint: "Regular edits and checks",
       value: "Yes, please include upkeep",
     },
     {
-      label: "No — just hand it over with quick training",
-      hint: "So you can edit it yourself",
-      value: "Just hand it over with a short training",
-    },
-    {
-      label: "No support needed after launch",
+      label: "No ongoing support needed",
       value: "No ongoing support needed",
     },
   ],
   booking_mode: [
     {
       label: "Simple request form",
-      hint: "People send a request, you reply to confirm",
+      hint: "Visitors send a request, you confirm by reply",
       value: "A simple request form",
+      recommended: true,
     },
     {
       label: "Live calendar with time slots",
-      hint: "People pick open times themselves",
+      hint: "Visitors pick open times themselves",
       value: "A live calendar with time slots",
+    },
+  ],
+  content_owner: [
+    {
+      label: "I will send all text and photos",
+      hint: "Ready before design finishes",
+      value: "I will send all text and photos",
+      recommended: true,
+    },
+    {
+      label: "I have photos but need help with the text",
+      value: "I have photos but need help with the text",
+    },
+    {
+      label: "Please write the text for me",
+      value: "Please write the text for me",
+    },
+  ],
+  definition_of_done: [
+    {
+      label: "When it is live and works on phones",
+      hint: "Tested end-to-end before launch",
+      value: "When it is live and works on phones",
+      recommended: true,
+    },
+    {
+      label: "When I have approved every page",
+      value: "When I have approved every page",
     },
   ],
 };
 
-const BUDGET_PRESETS = [
-  "Under ₹25,000",
-  "₹25,000 – ₹50,000",
-  "₹50,000 – ₹1,00,000",
-  "₹1,00,000+",
-];
-
-const DEADLINE_PRESETS = [
-  "Within 2 weeks",
-  "End of next month",
-  "No rush / flexible",
-];
-
-const PAGE_PRESETS = [
-  { label: "1 page", count: "1" },
-  { label: "3–5 pages", count: "5" },
-  { label: "6–10 pages", count: "8" },
-];
-
-const SHORT_TEXT_DECISIONS = new Set(["approver", "content_owner", "deliverable"]);
+const RECOMMENDED_QUICK_TEXT: Record<string, string> = {
+  booking_mode: "A simple request form",
+  post_launch_support: "Just hand it over with a short training",
+  definition_of_done: "When it is live and works on phones",
+  content_owner: "I will send all text and photos",
+};
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -133,6 +156,43 @@ function formatDateLabel(iso: string): string {
   return `${day} ${MONTHS[idx]} ${m[1]}`;
 }
 
+function parseDateLabelToIso(label: string): string {
+  const m = /^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/.exec(label.trim());
+  if (!m) return "";
+  const monthIdx = MONTHS.findIndex((x) => x.toLowerCase() === m[2].toLowerCase());
+  if (monthIdx < 0) return "";
+  return `${m[3]}-${String(monthIdx + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+}
+
+function parseBudgetRange(val: string): { min: string; max: string } {
+  const v = val.trim();
+  if (!v) return { min: "", max: "" };
+  const rangeMatch = /^₹?\s*([\d,]+)\s*[–-]\s*₹?\s*([\d,]+)$/.exec(v);
+  if (rangeMatch) return { min: rangeMatch[1], max: rangeMatch[2] };
+  const fromMatch = /^From\s*₹?\s*([\d,]+)$/i.exec(v);
+  if (fromMatch) return { min: fromMatch[1], max: "" };
+  const upToMatch = /^Up to\s*₹?\s*([\d,]+)$/i.exec(v);
+  if (upToMatch) return { min: "", max: upToMatch[1] };
+  return { min: "", max: "" };
+}
+
+function getOptionsForQuestion(question: ClientQuestion): OptionItem[] | null {
+  if (question.isConflict && question.quickAnswers.length >= 2) {
+    return question.quickAnswers.slice(0, 2).map((q) => ({ label: q, value: q }));
+  }
+  const preset = OPTION_SETS[question.decision];
+  if (preset) return preset;
+  if (question.quickAnswers.length > 0) {
+    const rec = RECOMMENDED_QUICK_TEXT[question.decision];
+    return question.quickAnswers.map((q) => ({
+      label: q,
+      value: q,
+      recommended: Boolean(rec && q === rec),
+    }));
+  }
+  return null;
+}
+
 export function ClientPortal({
   projectTitle,
   questions,
@@ -142,7 +202,7 @@ export function ClientPortal({
   projectTitle: string;
   questions: ClientQuestion[];
   includeSketches: boolean;
-  onSubmit: (answers: ClientAnswer[], traits: TraitMap) => void;
+  onSubmit: (answers: ClientAnswer[], traits: TraitMap, options?: SaveClientOptions) => void;
 }) {
   const cards: Card[] = [
     ...questions.map((question): Card => ({ kind: "question", question })),
@@ -154,9 +214,8 @@ export function ClientPortal({
   const [forward, setForward] = useState(true);
   const [fixing, setFixing] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [traits, setTraits] = useState<TraitMap>({});
   const [pickedSketchId, setPickedSketchId] = useState<string | null>(null);
-  const [showAllTraits, setShowAllTraits] = useState(false);
+  const [callRequested, setCallRequested] = useState(false);
 
   const card = cards[at];
   const last = cards.length - 1;
@@ -177,60 +236,64 @@ export function ClientPortal({
     go(index);
   }
 
+  function skipRestAndRequestCall() {
+    setCallRequested(true);
+    setFixing(false);
+    go(last);
+  }
+
   function setAnswer(decision: string, value: string) {
     setAnswers((p) => ({ ...p, [decision]: value }));
   }
 
   function pickSketch(sketch: LayoutSketch) {
-    if (pickedSketchId === sketch.id) {
-      setPickedSketchId(null);
-      setTraits((p) => ({ ...p, [sketch.id]: {} }));
-      return;
-    }
-    setPickedSketchId(sketch.id);
-    // Pre-mark the chosen layout's traits as starting points (client can toggle any off honestly)
-    const prefilled: Record<string, Stance> = {};
-    for (const t of sketch.traits) prefilled[t.id] = "like";
-    setTraits((prev) => {
-      const nextMap: TraitMap = { ...prev };
-      // Clear auto-selected marks on other sketches so only chosen traits lead
-      for (const s of LAYOUT_SKETCHES) {
-        if (s.id !== sketch.id && pickedSketchId === s.id) nextMap[s.id] = {};
-      }
-      nextMap[sketch.id] = prefilled;
-      return nextMap;
-    });
+    setPickedSketchId((prev) => (prev === sketch.id ? null : sketch.id));
   }
 
-  function toggleTrait(sketchId: string, traitId: string, target: Stance) {
-    setTraits((p) => {
-      const current = p[sketchId]?.[traitId] ?? "neutral";
-      const nextStance: Stance = current === target ? "neutral" : target;
-      return {
-        ...p,
-        [sketchId]: {
-          ...(p[sketchId] ?? {}),
-          [traitId]: nextStance,
-        },
-      };
-    });
-  }
+  const pickedSketch = LAYOUT_SKETCHES.find((s) => s.id === pickedSketchId) ?? null;
+  const hasLookInQuestions = questions.some((q) => q.decision === "look_and_feel");
 
   const given = questions
     .map((q) => ({ ...q, text: (answers[q.decision] ?? "").trim() }))
     .filter((q) => q.text);
 
-  const marks = LAYOUT_SKETCHES.flatMap((s) =>
-    s.traits.map((t) => ({ ...t, sketchId: s.id, stance: traits[s.id]?.[t.id] ?? "neutral" }))
-  );
-  const likes = marks.filter((m) => m.stance === "like").map((m) => m.label);
-  const avoids = marks.filter((m) => m.stance === "dislike").map((m) => m.label);
-  const nothing = given.length + likes.length + avoids.length === 0;
+  const skippedQuestions = questions.filter((q) => !(answers[q.decision] ?? "").trim());
+  const visualSkipped = includeSketches && !pickedSketch;
+  const totalItems = questions.length + (includeSketches ? 1 : 0);
+  const answeredCount = given.length + (includeSketches && pickedSketch ? 1 : 0);
+  const skippedCount = totalItems - answeredCount;
 
   const hasAnswer =
     card.kind === "question" && Boolean(answers[card.question.decision]?.trim());
-  const hasVisualPick = Boolean(pickedSketchId) || likes.length + avoids.length > 0;
-  const pickedSketch = LAYOUT_SKETCHES.find((s) => s.id === pickedSketchId) ?? null;
+  const hasVisualPick = Boolean(pickedSketch);
+
+  function buildSubmission(requestCall: boolean) {
+    const out: ClientAnswer[] = given.map((a) => ({
+      decision: a.decision,
+      text: a.text,
+    }));
+    if (includeSketches && pickedSketch && !hasLookInQuestions) {
+      out.push({
+        decision: "look_and_feel",
+        text: `Closest layout direction: ${pickedSketch.name} (not a final design)`,
+      });
+    }
+    const skippedDecisions = [
+      ...skippedQuestions.map((q) => q.decision),
+      ...(visualSkipped && !hasLookInQuestions ? ["look_and_feel"] : []),
+    ];
+    const options: SaveClientOptions | undefined = requestCall
+      ? {
+          requestCall: true,
+          skippedDecisions,
+          clientNote:
+            skippedDecisions.length === totalItems
+              ? "Client skipped the questions and requested a call."
+              : "Client requested a call for the remaining questions.",
+        }
+      : undefined;
+    onSubmit(out, {}, options);
+  }
 
   return (
     <div className="mx-auto w-full max-w-[48rem]">
@@ -253,7 +316,7 @@ export function ClientPortal({
       </div>
 
       <div key={at} className={`mt-7 ${forward ? "enter-next" : "enter-back"}`}>
-        {/* QUIZ QUESTION CARD */}
+        {/* SINGLE-MODE QUESTION CARD */}
         {card.kind === "question" && (
           <form
             onSubmit={(e) => {
@@ -276,13 +339,14 @@ export function ClientPortal({
 
             <NavButtons
               onBack={at > 0 && !fixing ? () => go(at - 1) : undefined}
-              label={fixing ? "Save change" : hasAnswer ? "Next" : "Not sure — skip"}
+              onSkipCall={!fixing ? skipRestAndRequestCall : undefined}
+              label={fixing ? "Save change" : hasAnswer ? "Next" : "Skip"}
               strong={hasAnswer || fixing}
             />
           </form>
         )}
 
-        {/* SINGLE-SCREEN 3-UP VISUAL PICKER */}
+        {/* VISUAL LAYOUT PICKER ONLY (NO TAGWISE QUESTIONING) */}
         {card.kind === "picture" && (
           <form
             onSubmit={(e) => {
@@ -295,12 +359,11 @@ export function ClientPortal({
               <span className="mt-1 block">Which layout feels closest?</span>
             </StepHeading>
             <p className="mt-2 text-soft">
-              Tap one rough layout below. These are simple wireframes, not the final design.
+              Tap one rough layout. These are simple wireframes, not a final design.
             </p>
 
-            {/* 3 sketches side by side on tablet/desktop, crisp stack on phones */}
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {LAYOUT_SKETCHES.map((sketch) => {
+              {LAYOUT_SKETCHES.map((sketch, idx) => {
                 const selected = pickedSketchId === sketch.id;
                 return (
                   <button
@@ -319,7 +382,10 @@ export function ClientPortal({
                     </div>
                     <div className="mt-2.5 flex items-start justify-between gap-2 px-0.5">
                       <span className="min-w-0">
-                        <span className="block text-[14px] font-semibold text-text">
+                        <span className="flex items-center gap-1.5 text-[14px] font-semibold text-text">
+                          <span className="text-xs font-medium tabular-nums text-dim">
+                            {idx + 1}.
+                          </span>
                           {sketch.name}
                         </span>
                         <span className="mt-0.5 block text-xs leading-snug text-dim">
@@ -341,134 +407,57 @@ export function ClientPortal({
               })}
             </div>
 
-            {/* Transparent trait confirmation pills for chosen layout */}
-            {pickedSketch && (
-              <div className="br-view-enter mt-5 rounded-xl border border-line bg-panel p-4">
-                <p className="text-xs font-medium text-soft">
-                  We&rsquo;ll note these traits from &ldquo;{pickedSketch.name}&rdquo; — tap any to switch or turn off:
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {pickedSketch.traits.map((t) => {
-                    const stance = traits[pickedSketch.id]?.[t.id] ?? "neutral";
-                    return (
-                      <div
-                        key={t.id}
-                        className="inline-flex items-center gap-1 rounded-full border border-line bg-bg px-2.5 py-1 text-xs"
-                      >
-                        <span className="pr-1 text-soft">{t.label}</span>
-                        <button
-                          type="button"
-                          aria-label={`Like ${t.label}`}
-                          aria-pressed={stance === "like"}
-                          onClick={() => toggleTrait(pickedSketch.id, t.id, "like")}
-                          className={`grid h-6 w-6 place-items-center rounded-full ${
-                            stance === "like"
-                              ? "bg-ok-bg text-ok"
-                              : "text-dim hover:text-text"
-                          }`}
-                        >
-                          <ThumbsUp size={12} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Avoid ${t.label}`}
-                          aria-pressed={stance === "dislike"}
-                          onClick={() => toggleTrait(pickedSketch.id, t.id, "dislike")}
-                          className={`grid h-6 w-6 place-items-center rounded-full ${
-                            stance === "dislike"
-                              ? "bg-clash-bg text-clash"
-                              : "text-dim hover:text-text"
-                          }`}
-                        >
-                          <ThumbsDown size={12} aria-hidden="true" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Optional granular Like/Avoid mode across all 3 sketches */}
-            <div className="mt-4">
-              <button
-                type="button"
-                aria-expanded={showAllTraits}
-                onClick={() => setShowAllTraits((v) => !v)}
-                className="text-xs font-medium text-dim underline underline-offset-4 hover:text-text"
-              >
-                {showAllTraits
-                  ? "Hide individual trait list"
-                  : "Or mix and match specific traits across all 3 layouts"}
-              </button>
-
-              {showAllTraits && (
-                <div className="br-view-enter mt-3 space-y-3 rounded-xl border border-line bg-panel p-4">
-                  {LAYOUT_SKETCHES.map((sketch) => (
-                    <div key={sketch.id}>
-                      <p className="mb-1.5 text-xs font-semibold text-text">
-                        {sketch.name}
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        {sketch.traits.map((t) => {
-                          const stance = traits[sketch.id]?.[t.id] ?? "neutral";
-                          return (
-                            <div
-                              key={t.id}
-                              className="inline-flex items-center gap-1 rounded-full border border-line bg-bg px-2.5 py-1 text-xs"
-                            >
-                              <span className="pr-1 text-soft">{t.label}</span>
-                              <button
-                                type="button"
-                                aria-label={`Like ${t.label}`}
-                                aria-pressed={stance === "like"}
-                                onClick={() => toggleTrait(sketch.id, t.id, "like")}
-                                className={`grid h-6 w-6 place-items-center rounded-full ${
-                                  stance === "like"
-                                    ? "bg-ok-bg text-ok"
-                                    : "text-dim hover:text-text"
-                                }`}
-                              >
-                                <ThumbsUp size={12} aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Avoid ${t.label}`}
-                                aria-pressed={stance === "dislike"}
-                                onClick={() => toggleTrait(sketch.id, t.id, "dislike")}
-                                className={`grid h-6 w-6 place-items-center rounded-full ${
-                                  stance === "dislike"
-                                    ? "bg-clash-bg text-clash"
-                                    : "text-dim hover:text-text"
-                                }`}
-                              >
-                                <ThumbsDown size={12} aria-hidden="true" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <NavButtons
               onBack={at > 0 && !fixing ? () => go(at - 1) : undefined}
-              label={fixing ? "Save change" : hasVisualPick ? "Review answers" : "Skip style pick"}
+              onSkipCall={!fixing ? skipRestAndRequestCall : undefined}
+              label={fixing ? "Save change" : hasVisualPick ? "Review answers" : "Skip"}
               strong={hasVisualPick || fixing}
             />
           </form>
         )}
 
-        {/* REVIEW & SEND */}
+        {/* FINAL REVIEW & CALL REQUEST SUMMARY */}
         {card.kind === "review" && (
           <div>
             <StepHeading>Quick check before you send</StepHeading>
-            <p className="mt-2 text-soft">
-              Nothing is sent until you tap the button below.
-            </p>
+
+            {/* Clear collected vs skipped summary + status banner */}
+            <div
+              className={`mt-4 rounded-xl border px-4 py-3.5 ${
+                !callRequested && skippedCount === 0
+                  ? "border-[var(--ok-border)] bg-ok-bg"
+                  : "border-[var(--warn-border)] bg-[var(--warn-bg)]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[14.5px] font-medium">
+                  {!callRequested && skippedCount === 0 ? (
+                    <>
+                      <CheckCircle2 size={18} className="shrink-0 text-ok" aria-hidden="true" />
+                      <span className="text-ok">Everything looks clear — ready to send</span>
+                    </>
+                  ) : (
+                    <>
+                      <Phone size={17} className="shrink-0 text-accent" aria-hidden="true" />
+                      <span className="text-text">
+                        {callRequested
+                          ? skippedCount === totalItems
+                            ? "No problem — we’ll cover everything on a quick call"
+                            : `We’ll cover the remaining ${skippedCount} ${skippedCount === 1 ? "question" : "questions"} on a quick call`
+                          : `${skippedCount} skipped — send now, or request a call for the rest`}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 text-xs font-medium tabular-nums">
+                  <span className="text-text">Answered: {answeredCount}</span>
+                  <span className={skippedCount > 0 ? "text-accent" : "text-dim"}>
+                    Skipped: {skippedCount}
+                  </span>
+                </div>
+              </div>
+            </div>
+
             <ul className="mt-5 divide-y divide-line border-y border-line">
               {questions.map((q, i) => {
                 const text = (answers[q.decision] ?? "").trim();
@@ -476,9 +465,15 @@ export function ClientPortal({
                   <li key={q.decision} className="flex items-start gap-3 py-3.5">
                     <span className="min-w-0 flex-1">
                       <span className="block text-xs text-dim">{q.title}</span>
-                      <span className={`mt-0.5 block break-words whitespace-pre-wrap text-[15px] ${text ? "text-text" : "text-dim"}`}>
-                        {text || "Skipped"}
-                      </span>
+                      {text ? (
+                        <span className="mt-0.5 block break-words whitespace-pre-wrap text-[15px] text-text">
+                          {text}
+                        </span>
+                      ) : (
+                        <span className="mt-0.5 inline-flex items-center gap-1.5 text-[14px] text-dim">
+                          {callRequested ? "Will cover on call" : "Skipped"}
+                        </span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -496,19 +491,13 @@ export function ClientPortal({
                 <li className="flex items-start gap-3 py-3.5">
                   <span className="min-w-0 flex-1">
                     <span className="block text-xs text-dim">Visual style</span>
-                    {likes.length > 0 && (
-                      <span className="mt-0.5 block text-[14.5px] text-text">
-                        Keep: {likes.join(", ")}
+                    {pickedSketch ? (
+                      <span className="mt-0.5 block text-[15px] text-text">
+                        {pickedSketch.name}
                       </span>
-                    )}
-                    {avoids.length > 0 && (
-                      <span className="mt-0.5 block text-[14.5px] text-soft">
-                        Avoid: {avoids.join(", ")}
-                      </span>
-                    )}
-                    {likes.length + avoids.length === 0 && (
-                      <span className="mt-0.5 block text-[14.5px] text-dim">
-                        Skipped
+                    ) : (
+                      <span className="mt-0.5 block text-[14px] text-dim">
+                        {callRequested ? "Will cover on call" : "Skipped"}
                       </span>
                     )}
                   </span>
@@ -516,10 +505,10 @@ export function ClientPortal({
                     type="button"
                     onClick={() => fix(questions.length)}
                     className="btn btn-quiet shrink-0 text-sm"
-                    aria-label="Change: Visual style"
+                    aria-label={`${pickedSketch ? "Change" : "Answer"}: Visual style`}
                   >
                     <Pencil size={16} aria-hidden="true" />
-                    Change
+                    {pickedSketch ? "Change" : "Answer"}
                   </button>
                 </li>
               )}
@@ -528,31 +517,56 @@ export function ClientPortal({
             <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
-                onClick={() => go(at - 1)}
+                onClick={() => {
+                  setCallRequested(false);
+                  go(at - 1);
+                }}
                 disabled={at === 0}
                 className="btn btn-quiet sm:-ml-3"
               >
                 <ArrowLeft size={18} aria-hidden="true" />
                 Back
               </button>
-              <button
-                type="button"
-                disabled={nothing}
-                onClick={() =>
-                  onSubmit(
-                    given.map((a) => ({ decision: a.decision, text: a.text })),
-                    traits
-                  )
-                }
-                className="btn btn-main min-h-13"
-              >
-                <Check size={20} aria-hidden="true" />
-                Send my answers
-              </button>
+
+              <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center">
+                {skippedCount > 0 && !callRequested && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCallRequested(true);
+                      buildSubmission(true);
+                    }}
+                    className="btn btn-second min-h-13"
+                  >
+                    <Phone size={17} aria-hidden="true" />
+                    Skip &amp; request a call instead
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!callRequested && answeredCount === 0}
+                  onClick={() => buildSubmission(callRequested)}
+                  className="btn btn-main min-h-13"
+                >
+                  {callRequested ? (
+                    <>
+                      <Phone size={18} aria-hidden="true" />
+                      Send &amp; request a call
+                    </>
+                  ) : (
+                    <>
+                      <Check size={20} aria-hidden="true" />
+                      Send my answers
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-            {nothing && (
+
+            {!callRequested && answeredCount === 0 && (
               <p className="mt-3 text-note text-dim sm:text-right">
-                Answer at least one question to send.
+                Answer at least one question, or request a call instead.
               </p>
             )}
           </div>
@@ -563,14 +577,12 @@ export function ClientPortal({
 }
 
 /**
- * Renders the easiest non-technical input for each decision type:
- * - Conflict: 2 big choice cards + custom option
- * - Yes/No & preset choice: quiz option cards + optional note
- * - Budget: Exact amount vs Range toggle + quick tap presets
- * - Pages: +/- numeric stepper + quick presets + optional page names
- * - Deadline: Native date picker + quick flexibility chips
- * - Short text: Clean single-line input + quick options
- * - Descriptive: Comfortable long-answer textarea + quick options
+ * One clean input pattern per question — zero competing controls:
+ * - Budget: Range ONLY (From ₹ – To ₹)
+ * - Pages: Numeric stepper ONLY (− / count / +)
+ * - Deadline: Native date picker ONLY
+ * - Option-based questions: Coding-agent-style numbered list with one optional Recommended pill + Other revealing input only when selected
+ * - Pure descriptive questions: Single textarea
  */
 function QuizField({
   question,
@@ -583,219 +595,176 @@ function QuizField({
 }) {
   const id = question.decision;
 
-  // Conflict: big side-by-side cards
-  if (question.isConflict && question.quickAnswers.length >= 2) {
-    const isCustom =
-      Boolean(value) && !question.quickAnswers.includes(value);
-    return (
-      <div className="space-y-3">
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {question.quickAnswers.slice(0, 2).map((opt) => {
-            const active = value === opt;
-            return (
-              <button
-                key={opt}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onChange(active ? "" : opt)}
-                className={`br-press flex min-h-14 items-center justify-between gap-2 rounded-xl border px-4 py-3 text-left text-[15.5px] font-medium ${
-                  active
-                    ? "border-accent bg-[var(--accent-soft)] text-text"
-                    : "border-line bg-panel text-soft hover:border-[var(--line-strong)]"
-                }`}
-              >
-                <span>{opt}</span>
-                {active && <Check size={18} className="shrink-0 text-accent" strokeWidth={2.5} />}
-              </button>
-            );
-          })}
-        </div>
-        <input
-          type="text"
-          value={isCustom ? value : ""}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="Or type something else"
-          aria-label="Other answer"
-          className="field bg-panel"
-        />
-      </div>
-    );
+  if (id === "budget") {
+    return <BudgetRangeInput value={value} onChange={onChange} />;
   }
 
-  // Yes / No / Quiz choices
-  const quizOpts = QUIZ_OPTIONS[id];
-  if (quizOpts) {
-    const isCustom = Boolean(value) && !quizOpts.some((o) => o.value === value);
-    return (
-      <div className="space-y-2.5">
-        {quizOpts.map((opt) => {
-          const active = value === opt.value;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onChange(active ? "" : opt.value)}
-              className={`br-press flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left ${
+  if (id === "pages") {
+    return <PagesStepperInput value={value} onChange={onChange} />;
+  }
+
+  if (id === "deadline") {
+    return <DeadlineDateInput value={value} onChange={onChange} />;
+  }
+
+  const options = getOptionsForQuestion(question);
+  if (options) {
+    return <AgentOptionList options={options} value={value} onChange={onChange} />;
+  }
+
+  return (
+    <textarea
+      id="client-answer"
+      rows={4}
+      maxLength={2000}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder="Write as much or as little as you like…"
+      className="field resize-y bg-panel"
+    />
+  );
+}
+
+function AgentOptionList({
+  options,
+  value,
+  onChange,
+}: {
+  options: OptionItem[];
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const matchesOption = options.some((o) => o.value === value);
+  const [otherOpen, setOtherOpen] = useState(() => Boolean(value) && !matchesOption);
+  const otherInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (otherOpen) otherInputRef.current?.focus();
+  }, [otherOpen]);
+
+  const otherIndex = options.length + 1;
+
+  return (
+    <div className="space-y-2">
+      {options.map((opt, idx) => {
+        const active = !otherOpen && value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => {
+              setOtherOpen(false);
+              onChange(active ? "" : opt.value);
+            }}
+            className={`br-press flex min-h-14 w-full items-start gap-3 rounded-xl border px-4 py-3 text-left ${
+              active
+                ? "border-accent bg-[var(--accent-soft)]"
+                : "border-line bg-panel hover:border-[var(--line-strong)]"
+            }`}
+          >
+            <span
+              className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md border text-xs font-semibold tabular-nums ${
                 active
-                  ? "border-accent bg-[var(--accent-soft)]"
-                  : "border-line bg-panel hover:border-[var(--line-strong)]"
+                  ? "border-accent bg-accent text-on-accent"
+                  : "border-line bg-bg text-dim"
               }`}
             >
-              <span>
-                <span className="block text-[15.5px] font-medium text-text">
-                  {opt.label}
-                </span>
-                {opt.hint && (
-                  <span className="block text-xs text-dim">{opt.hint}</span>
+              {idx + 1}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="text-[15px] font-medium text-text">{opt.label}</span>
+                {opt.recommended && (
+                  <span className="rounded-full border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-medium text-accent">
+                    Recommended
+                  </span>
                 )}
               </span>
-              <span
-                className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
-                  active
-                    ? "border-accent bg-accent text-on-accent"
-                    : "border-line bg-bg"
-                }`}
-              >
-                {active && <Check size={12} strokeWidth={3} aria-hidden="true" />}
-              </span>
-            </button>
-          );
-        })}
-        <input
-          type="text"
-          value={isCustom ? value : ""}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="Or write a quick note (optional)"
-          aria-label="Other answer"
-          className="field mt-1 bg-panel"
-        />
-      </div>
-    );
-  }
+              {opt.hint && (
+                <span className="mt-0.5 block text-xs leading-snug text-dim">
+                  {opt.hint}
+                </span>
+              )}
+            </span>
+          </button>
+        );
+      })}
 
-  // Budget: Exact amount vs Range + easy presets
-  if (id === "budget") {
-    return <BudgetQuizInput value={value} onChange={onChange} />;
-  }
+      {/* Final option: Other (reveals text input only when selected) */}
+      <div
+        className={`rounded-xl border transition-colors ${
+          otherOpen
+            ? "border-accent bg-[var(--accent-soft)]"
+            : "border-line bg-panel hover:border-[var(--line-strong)]"
+        }`}
+      >
+        <button
+          type="button"
+          aria-pressed={otherOpen}
+          onClick={() => {
+            if (otherOpen) {
+              setOtherOpen(false);
+              onChange("");
+            } else {
+              setOtherOpen(true);
+              if (matchesOption) onChange("");
+            }
+          }}
+          className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left"
+        >
+          <span
+            className={`grid h-6 w-6 shrink-0 place-items-center rounded-md border text-xs font-semibold tabular-nums ${
+              otherOpen
+                ? "border-accent bg-accent text-on-accent"
+                : "border-line bg-bg text-dim"
+            }`}
+          >
+            {otherIndex}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-medium text-text">Other</span>
+            {!otherOpen && (
+              <span className="block text-xs text-dim">Type your own answer</span>
+            )}
+          </span>
+        </button>
 
-  // Pages: numeric +/- stepper + quick presets + optional names
-  if (id === "pages") {
-    return <PagesQuizInput value={value} onChange={onChange} />;
-  }
-
-  // Deadline: native date picker + quick pills
-  if (id === "deadline") {
-    return <DeadlineQuizInput value={value} onChange={onChange} />;
-  }
-
-  // Short text input + quick tap pills
-  if (SHORT_TEXT_DECISIONS.has(id)) {
-    return (
-      <div className="space-y-3">
-        {question.quickAnswers.length > 0 && (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {question.quickAnswers.map((opt) => {
-              const active = value === opt;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChange(active ? "" : opt)}
-                  className={`br-press flex min-h-12 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-[14.5px] ${
-                    active
-                      ? "border-accent bg-[var(--accent-soft)] font-medium text-text"
-                      : "border-line bg-panel text-soft hover:border-[var(--line-strong)]"
-                  }`}
-                >
-                  <span>{opt}</span>
-                  {active && <Check size={16} className="shrink-0 text-accent" strokeWidth={2.5} />}
-                </button>
-              );
-            })}
+        {otherOpen && (
+          <div className="px-4 pb-3.5 pt-0.5">
+            <input
+              ref={otherInputRef}
+              type="text"
+              maxLength={400}
+              value={matchesOption ? "" : value}
+              onChange={(e) => onChange(e.target.value)}
+              placeholder="Write your answer…"
+              aria-label="Other answer"
+              className="field bg-bg"
+            />
           </div>
         )}
-        <input
-          id="client-answer"
-          type="text"
-          value={value}
-          maxLength={400}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            id === "approver"
-              ? "Type a name (e.g. Dr. Nair)"
-              : id === "content_owner"
-                ? "Who will send them, and roughly when?"
-                : "Type your answer"
-          }
-          className="field bg-panel"
-        />
       </div>
-    );
-  }
-
-  // Descriptive / long-answer question
-  return (
-    <div className="space-y-3">
-      {question.quickAnswers.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {question.quickAnswers.map((opt) => {
-            const active = value === opt;
-            return (
-              <button
-                key={opt}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onChange(active ? "" : opt)}
-                className={`br-press min-h-11 rounded-xl border px-3.5 py-2 text-left text-[14px] ${
-                  active
-                    ? "border-accent bg-[var(--accent-soft)] font-medium text-text"
-                    : "border-line bg-panel text-soft hover:border-[var(--line-strong)]"
-                }`}
-              >
-                {opt}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <textarea
-        id="client-answer"
-        rows={4}
-        maxLength={2000}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Write as much or as little as you like…"
-        className="field resize-y bg-panel"
-      />
     </div>
   );
 }
 
-function BudgetQuizInput({
+function BudgetRangeInput({
   value,
   onChange,
 }: {
   value: string;
   onChange: (next: string) => void;
 }) {
-  const [mode, setMode] = useState<"exact" | "range">(() =>
-    /[–-]/.test(value) && !BUDGET_PRESETS.includes(value) ? "range" : "exact"
-  );
-  const [exact, setExact] = useState(() =>
-    !/[–-]/.test(value) && !BUDGET_PRESETS.includes(value)
-      ? value.replace(/^₹\s*/, "")
-      : ""
-  );
-  const [minVal, setMinVal] = useState("");
-  const [maxVal, setMaxVal] = useState("");
+  const initial = parseBudgetRange(value);
+  const [minVal, setMinVal] = useState(initial.min);
+  const [maxVal, setMaxVal] = useState(initial.max);
 
   function updateRange(nextMin: string, nextMax: string) {
     setMinVal(nextMin);
     setMaxVal(nextMax);
-    const a = nextMin.trim();
-    const b = nextMax.trim();
+    const a = nextMin.trim().replace(/^₹\s*/, "");
+    const b = nextMax.trim().replace(/^₹\s*/, "");
     if (a && b) onChange(`₹${a} – ₹${b}`);
     else if (a) onChange(`From ₹${a}`);
     else if (b) onChange(`Up to ₹${b}`);
@@ -803,112 +772,46 @@ function BudgetQuizInput({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Quick tap ranges */}
-      <div className="grid grid-cols-2 gap-2">
-        {BUDGET_PRESETS.map((preset) => {
-          const active = value === preset;
-          return (
-            <button
-              key={preset}
-              type="button"
-              aria-pressed={active}
-              onClick={() => {
-                setExact("");
-                setMinVal("");
-                setMaxVal("");
-                onChange(active ? "" : preset);
-              }}
-              className={`br-press min-h-12 rounded-xl border px-3 py-2.5 text-[14.5px] font-medium ${
-                active
-                  ? "border-accent bg-[var(--accent-soft)] text-text"
-                  : "border-line bg-panel text-soft hover:border-[var(--line-strong)]"
-              }`}
-            >
-              {preset}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Exact vs Range toggle */}
-      <div className="rounded-xl border border-line bg-panel p-4">
-        <div className="mb-3 inline-flex rounded-lg border border-line bg-bg p-0.5 text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => setMode("exact")}
-            className={`rounded-md px-3 py-1.5 transition-colors ${
-              mode === "exact" ? "bg-raised text-text" : "text-dim hover:text-text"
-            }`}
-          >
-            Exact amount
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("range")}
-            className={`rounded-md px-3 py-1.5 transition-colors ${
-              mode === "range" ? "bg-raised text-text" : "text-dim hover:text-text"
-            }`}
-          >
-            Custom range
-          </button>
-        </div>
-
-        {mode === "exact" ? (
+    <div className="rounded-xl border border-line bg-panel p-4">
+      <p className="mb-3 text-xs text-dim">Enter a rough minimum and maximum.</p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1.5 block text-xs font-medium text-soft">From</span>
           <div className="flex items-center overflow-hidden rounded-lg border border-line bg-bg focus-within:border-accent">
-            <span className="border-r border-line px-3.5 py-2.5 text-dim">₹</span>
+            <span className="border-r border-line px-3 py-2.5 text-sm text-dim">₹</span>
             <input
               type="text"
               inputMode="numeric"
-              value={exact}
-              aria-label="Exact budget amount"
-              onChange={(e) => {
-                const v = e.target.value;
-                setExact(v);
-                onChange(v.trim() ? `₹${v.trim().replace(/^₹\s*/, "")}` : "");
-              }}
-              placeholder="e.g. 45,000"
+              value={minVal}
+              aria-label="Minimum budget"
+              onChange={(e) => updateRange(e.target.value, maxVal)}
+              placeholder="30,000"
               className="w-full min-w-0 bg-transparent px-3 py-2.5 text-[15.5px] text-text placeholder:text-dim focus:outline-none"
             />
           </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="flex items-center overflow-hidden rounded-lg border border-line bg-bg focus-within:border-accent">
-              <span className="border-r border-line px-2.5 py-2.5 text-xs text-dim">
-                From ₹
-              </span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={minVal}
-                aria-label="Minimum budget"
-                onChange={(e) => updateRange(e.target.value, maxVal)}
-                placeholder="30,000"
-                className="w-full min-w-0 bg-transparent px-2.5 py-2.5 text-[15px] text-text placeholder:text-dim focus:outline-none"
-              />
-            </div>
-            <div className="flex items-center overflow-hidden rounded-lg border border-line bg-bg focus-within:border-accent">
-              <span className="border-r border-line px-2.5 py-2.5 text-xs text-dim">
-                To ₹
-              </span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={maxVal}
-                aria-label="Maximum budget"
-                onChange={(e) => updateRange(minVal, e.target.value)}
-                placeholder="55,000"
-                className="w-full min-w-0 bg-transparent px-2.5 py-2.5 text-[15px] text-text placeholder:text-dim focus:outline-none"
-              />
-            </div>
+        </label>
+
+        <label className="block">
+          <span className="mb-1.5 block text-xs font-medium text-soft">To</span>
+          <div className="flex items-center overflow-hidden rounded-lg border border-line bg-bg focus-within:border-accent">
+            <span className="border-r border-line px-3 py-2.5 text-sm text-dim">₹</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={maxVal}
+              aria-label="Maximum budget"
+              onChange={(e) => updateRange(minVal, e.target.value)}
+              placeholder="55,000"
+              className="w-full min-w-0 bg-transparent px-3 py-2.5 text-[15.5px] text-text placeholder:text-dim focus:outline-none"
+            />
           </div>
-        )}
+        </label>
       </div>
     </div>
   );
 }
 
-function PagesQuizInput({
+function PagesStepperInput({
   value,
   onChange,
 }: {
@@ -916,19 +819,13 @@ function PagesQuizInput({
   onChange: (next: string) => void;
 }) {
   const initialCount = /^(\d+)/.exec(value)?.[1] ?? "";
-  const initialNames = value.includes(":") ? value.split(":").slice(1).join(":").trim() : "";
   const [count, setCount] = useState(initialCount);
-  const [names, setNames] = useState(initialNames);
 
-  function commit(nextCount: string, nextNames: string) {
+  function commit(nextCount: string) {
     setCount(nextCount);
-    setNames(nextNames);
     const n = Number(nextCount);
     if (nextCount && Number.isInteger(n) && n >= 1) {
-      const base = n === 1 ? "1 page" : `${n} pages`;
-      onChange(nextNames.trim() ? `${base}: ${nextNames.trim()}` : base);
-    } else if (nextNames.trim()) {
-      onChange(nextNames.trim());
+      onChange(n === 1 ? "1 page" : `${n} pages`);
     } else {
       onChange("");
     }
@@ -937,159 +834,118 @@ function PagesQuizInput({
   function step(delta: number) {
     const current = Number(count) || 0;
     const next = Math.max(1, Math.min(100, current + delta));
-    commit(String(next), names);
+    commit(String(next));
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {PAGE_PRESETS.map((p) => {
-          const active = count === p.count && !names;
-          return (
-            <button
-              key={p.label}
-              type="button"
-              aria-pressed={active}
-              onClick={() => commit(active ? "" : p.count, "")}
-              className={`br-press min-h-11 rounded-xl border px-4 py-2 text-[14.5px] font-medium ${
-                active
-                  ? "border-accent bg-[var(--accent-soft)] text-text"
-                  : "border-line bg-panel text-soft hover:border-[var(--line-strong)]"
-              }`}
-            >
-              {p.label}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="rounded-xl border border-line bg-panel p-4">
-        <label htmlFor="client-pages-count" className="block text-xs font-medium text-dim">
-          Exact number of pages
-        </label>
-        <div className="mt-2 inline-flex items-center gap-2">
-          <button
-            type="button"
-            aria-label="Decrease pages"
-            onClick={() => step(-1)}
-            className="br-press grid h-11 w-11 place-items-center rounded-lg border border-line bg-bg text-text hover:border-[var(--line-strong)]"
-          >
-            <Minus size={18} aria-hidden="true" />
-          </button>
-          <input
-            id="client-pages-count"
-            type="number"
-            min={1}
-            max={100}
-            value={count}
-            onChange={(e) => commit(e.target.value, names)}
-            placeholder="0"
-            className="h-11 w-20 rounded-lg border border-line bg-bg text-center text-[17px] font-semibold tabular-nums text-text focus:border-accent focus:outline-none"
-          />
-          <button
-            type="button"
-            aria-label="Increase pages"
-            onClick={() => step(1)}
-            className="br-press grid h-11 w-11 place-items-center rounded-lg border border-line bg-bg text-text hover:border-[var(--line-strong)]"
-          >
-            <Plus size={18} aria-hidden="true" />
-          </button>
-        </div>
-
+    <div className="rounded-xl border border-line bg-panel p-5">
+      <label htmlFor="client-pages-count" className="block text-xs font-medium text-soft">
+        Approximate number of pages
+      </label>
+      <div className="mt-3 inline-flex items-center gap-2.5">
+        <button
+          type="button"
+          aria-label="Decrease pages"
+          onClick={() => step(-1)}
+          className="br-press grid h-12 w-12 place-items-center rounded-lg border border-line bg-bg text-text hover:border-[var(--line-strong)]"
+        >
+          <Minus size={18} aria-hidden="true" />
+        </button>
         <input
-          type="text"
-          value={names}
-          onChange={(e) => commit(count, e.target.value)}
-          placeholder="Page names if you know them (optional: Home, Services, Contact)"
-          aria-label="Page names"
-          className="field mt-3 bg-bg"
+          id="client-pages-count"
+          type="number"
+          min={1}
+          max={100}
+          value={count}
+          onChange={(e) => commit(e.target.value)}
+          placeholder="0"
+          className="h-12 w-24 rounded-lg border border-line bg-bg text-center text-[18px] font-semibold tabular-nums text-text focus:border-accent focus:outline-none"
         />
+        <button
+          type="button"
+          aria-label="Increase pages"
+          onClick={() => step(1)}
+          className="br-press grid h-12 w-12 place-items-center rounded-lg border border-line bg-bg text-text hover:border-[var(--line-strong)]"
+        >
+          <Plus size={18} aria-hidden="true" />
+        </button>
       </div>
     </div>
   );
 }
 
-function DeadlineQuizInput({
+function DeadlineDateInput({
   value,
   onChange,
 }: {
   value: string;
   onChange: (next: string) => void;
 }) {
-  const [iso, setIso] = useState("");
+  const [iso, setIso] = useState(() => parseDateLabelToIso(value));
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {DEADLINE_PRESETS.map((preset) => {
-          const active = value === preset;
-          return (
-            <button
-              key={preset}
-              type="button"
-              aria-pressed={active}
-              onClick={() => {
-                setIso("");
-                onChange(active ? "" : preset);
-              }}
-              className={`br-press min-h-11 rounded-xl border px-4 py-2 text-[14.5px] font-medium ${
-                active
-                  ? "border-accent bg-[var(--accent-soft)] text-text"
-                  : "border-line bg-panel text-soft hover:border-[var(--line-strong)]"
-              }`}
-            >
-              {preset}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="rounded-xl border border-line bg-panel p-4">
-        <label htmlFor="client-deadline-date" className="block text-xs font-medium text-dim">
-          Or pick a specific date
-        </label>
-        <input
-          id="client-deadline-date"
-          type="date"
-          value={iso}
-          onChange={(e) => {
-            const v = e.target.value;
-            setIso(v);
-            onChange(v ? formatDateLabel(v) : "");
-          }}
-          className="mt-2 h-11 w-full max-w-[230px] rounded-lg border border-line bg-bg px-3 text-[15px] text-text focus:border-accent focus:outline-none"
-          style={{ colorScheme: "dark" }}
-        />
-      </div>
+    <div className="rounded-xl border border-line bg-panel p-5">
+      <label htmlFor="client-deadline-date" className="block text-xs font-medium text-soft">
+        Target date
+      </label>
+      <input
+        id="client-deadline-date"
+        type="date"
+        value={iso}
+        onChange={(e) => {
+          const v = e.target.value;
+          setIso(v);
+          onChange(v ? formatDateLabel(v) : "");
+        }}
+        className="mt-2.5 h-12 w-full max-w-[240px] rounded-lg border border-line bg-bg px-3.5 text-[15.5px] text-text focus:border-accent focus:outline-none"
+        style={{ colorScheme: "dark" }}
+      />
     </div>
   );
 }
 
 function NavButtons({
   onBack,
+  onSkipCall,
   label,
   strong,
 }: {
   onBack?: () => void;
+  onSkipCall?: () => void;
   label: string;
   strong: boolean;
 }) {
   return (
-    <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-      {onBack ? (
-        <button type="button" onClick={onBack} className="btn btn-quiet sm:-ml-3">
-          <ArrowLeft size={18} aria-hidden="true" />
-          Back
+    <div className="mt-7 space-y-3">
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {onBack ? (
+          <button type="button" onClick={onBack} className="btn btn-quiet sm:-ml-3">
+            <ArrowLeft size={18} aria-hidden="true" />
+            Back
+          </button>
+        ) : (
+          <span />
+        )}
+        <button
+          type="submit"
+          className={`btn min-h-13 ${strong ? "btn-main" : "btn-second"}`}
+        >
+          {label}
+          <ArrowRight size={20} aria-hidden="true" />
         </button>
-      ) : (
-        <span />
+      </div>
+
+      {onSkipCall && (
+        <div className="flex justify-center pt-1 sm:justify-end">
+          <button
+            type="button"
+            onClick={onSkipCall}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-dim transition-colors hover:text-accent"
+          >
+            <Phone size={13} aria-hidden="true" />
+            Skip rest &amp; request a call
+          </button>
+        </div>
       )}
-      <button
-        type="submit"
-        className={`btn min-h-13 ${strong ? "btn-main" : "btn-second"}`}
-      >
-        {label}
-        <ArrowRight size={20} aria-hidden="true" />
-      </button>
     </div>
   );
 }
