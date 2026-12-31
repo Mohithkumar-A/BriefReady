@@ -322,6 +322,7 @@ function StepPage({
         onBackToReview={() => onGo("check")}
         onGoToBrief={() => onGo("brief")}
         onAddFollowUp={actions.addReply}
+        onAddRemarks={actions.addRemarks}
         onAnswer={(decision, text) => actions.setStatus(decision, "confirmed", text)}
         onResolveConflict={actions.resolveConflict}
         onCreateLink={actions.createLink}

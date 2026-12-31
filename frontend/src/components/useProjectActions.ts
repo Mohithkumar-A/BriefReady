@@ -259,6 +259,40 @@ export function useProjectActions(projectId: string) {
         }));
       },
 
+      /** Appends non-duplicate plain-text notes under a "Remarks" section on the Brief. */
+      addRemarks(lines: string[]) {
+        const cleanLines = lines.map((l) => l.trim()).filter(Boolean);
+        if (cleanLines.length === 0) return;
+        const esc = (s: string) =>
+          s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        change(projectId, (p) => {
+          const sections = [...(p.briefSections ?? [])];
+          const idx = sections.findIndex(
+            (s) => s.heading.trim().toLowerCase() === "remarks"
+          );
+          const htmlToAdd = cleanLines.map((l) => `<p>${esc(l)}</p>`).join("");
+          if (idx >= 0) {
+            const existing = sections[idx];
+            const fresh = cleanLines.filter(
+              (l) => !existing.body.toLowerCase().includes(esc(l).toLowerCase())
+            );
+            if (fresh.length === 0) return p;
+            sections[idx] = {
+              ...existing,
+              heading: "Remarks",
+              body: `${existing.body}${fresh.map((l) => `<p>${esc(l)}</p>`).join("")}`,
+            };
+          } else {
+            sections.push({
+              id: makeId("sec"),
+              heading: "Remarks",
+              body: htmlToAdd,
+            });
+          }
+          return { ...p, briefSections: sections };
+        });
+      },
+
       /** Returns a function that puts the section back where it was. */
       deleteSection(id: string): () => void {
         const sections =

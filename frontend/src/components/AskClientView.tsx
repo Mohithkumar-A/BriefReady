@@ -17,7 +17,8 @@ import {
   Trash2,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
-import { buildEscalationPlan, CallItem, formatDecisionQuestion } from "@/lib/ask-plan";
+import { extractFindingsLocally } from "@/lib/analyzer";
+import { buildEscalationPlan, CallItem } from "@/lib/ask-plan";
 import { detectSensitiveData } from "@/lib/rules";
 import { ConflictRecord, DecisionView, DerivedProject, Project } from "@/lib/schema";
 
@@ -35,12 +36,129 @@ interface CallSnapshot {
   confirmedCount: number;
 }
 
+interface CallDraft {
+  value: string;
+  extra?: string;
+}
+
+interface CallUpdateSummary {
+  fieldsSaved: number;
+  matchedExtraLines: number;
+  remarksAdded: number;
+}
+
+const CHOICE_OPTIONS: Record<string, Array<{ label: string; value: string }>> = {
+  hosting_accounts: [
+    { label: "Yes, both", value: "The client already has both" },
+    { label: "Domain only", value: "The client has a web address but no hosting" },
+    { label: "No, set both up", value: "I set both up" },
+  ],
+  post_launch_support: [
+    { label: "Yes, include upkeep", value: "Upkeep is included" },
+    { label: "Handover + training", value: "Handover with a short training" },
+    { label: "No support", value: "No ongoing support" },
+  ],
+  booking_mode: [
+    { label: "Request form", value: "A simple request form" },
+    { label: "Live calendar", value: "A live calendar with time slots" },
+  ],
+};
+
+const SHORT_PLACEHOLDERS: Record<string, string> = {
+  approver: "Name or role (e.g. Dr. Nair)",
+  content_owner: "Who provides text & photos, and by when?",
+  deliverable: "e.g. 5-page clinic website",
+};
+
+const DESCRIPTIVE_PLACEHOLDERS: Record<string, string> = {
+  definition_of_done: "What must work before handover?",
+  features: "e.g. contact form, WhatsApp button, gallery",
+  goal_audience: "Who is it for and what should they do?",
+  shop_payment_delivery: "Payment methods & delivery/shipping rules",
+  look_and_feel: "Style notes or reference sites discussed",
+};
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const ABBREV_END = /(?:^|\s)(?:dr|mr|mrs|ms|prof|sr|jr|st|e\.g|i\.e)\.$/i;
+
+function formatIsoDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return iso.trim();
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return iso.trim();
+  return `${day} ${MONTHS[monthIdx]} ${m[1]}`;
+}
+
+/** Splits freeform notes into lines/sentences without breaking "Dr." or "e.g.". */
+function splitRemarkSegments(raw: string): string[] {
+  const out: string[] = [];
+  for (const line of raw.split(/\r?\n+/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let start = 0;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if ((ch === "." || ch === "!" || ch === "?") && (i + 1 === trimmed.length || /\s/.test(trimmed[i + 1]))) {
+        const chunk = trimmed.slice(start, i + 1).trim();
+        if (ch === "." && ABBREV_END.test(chunk)) continue;
+        if (chunk) out.push(chunk);
+        start = i + 1;
+      }
+    }
+    const tail = trimmed.slice(start).trim();
+    if (tail) out.push(tail);
+  }
+  return out;
+}
+
+/** Builds and validates one integrated call-sheet answer for a decision. */
+function validateCallDraft(
+  decisionId: string,
+  draft: CallDraft | undefined
+): { value: string | null; error: string | null } {
+  const raw = (draft?.value ?? "").trim();
+  const extra = (draft?.extra ?? "").trim();
+  if (!raw && !extra) return { value: null, error: null };
+
+  if (decisionId === "budget") {
+    if (!raw) return { value: null, error: null };
+    if (!/\d/.test(raw)) {
+      return { value: null, error: "Enter a number or range (e.g. 45,000)." };
+    }
+    const hasCurrency = /[₹$€£]|\b(?:rs\.?|inr|usd|eur)\b/i.test(raw);
+    return { value: hasCurrency ? raw : `₹${raw}`, error: null };
+  }
+
+  if (decisionId === "pages") {
+    if (!raw && extra) return { value: extra, error: null };
+    const count = Number(raw);
+    if (!Number.isInteger(count) || count < 1 || count > 500) {
+      return { value: null, error: "Enter a whole number between 1 and 500." };
+    }
+    const base = count === 1 ? "1 page" : `${count} pages`;
+    return { value: extra ? `${base}: ${extra}` : base, error: null };
+  }
+
+  if (decisionId === "deadline") {
+    return { value: formatIsoDate(raw), error: null };
+  }
+
+  if (decisionId in CHOICE_OPTIONS) {
+    if (raw && extra) return { value: `${raw} (${extra})`, error: null };
+    return { value: raw || extra, error: null };
+  }
+
+  return { value: raw || extra, error: null };
+}
+
 export function AskClientView({
   project,
   derived,
   onBackToReview,
   onGoToBrief,
   onAddFollowUp,
+  onAddRemarks,
   onAnswer,
   onResolveConflict,
   onCreateLink,
@@ -52,6 +170,7 @@ export function AskClientView({
   onBackToReview: () => void;
   onGoToBrief: () => void;
   onAddFollowUp: (text: string, kind: "follow_up" | "call_notes") => void;
+  onAddRemarks: (lines: string[]) => void;
   onAnswer: (decision: string, text: string) => void;
   onResolveConflict: (
     conflict: ConflictRecord,
@@ -98,13 +217,12 @@ export function AskClientView({
   const [replySnapshot, setReplySnapshot] = useState<ReplySnapshot | null>(null);
   const [clearedQuickIds, setClearedQuickIds] = useState<Set<string>>(() => new Set());
   const [quickDrafts, setQuickDrafts] = useState<Record<string, string>>({});
-  const [callNotesText, setCallNotesText] = useState("");
-  const [callNotesSaved, setCallNotesSaved] = useState(() =>
-    project.messages.some((m) => m.kind === "call_notes")
-  );
+  const [callDrafts, setCallDrafts] = useState<Record<string, CallDraft>>({});
+  const [callErrors, setCallErrors] = useState<Record<string, string>>({});
+  const [extraCallDetails, setExtraCallDetails] = useState("");
+  const [callSummary, setCallSummary] = useState<CallUpdateSummary | null>(null);
   const [callSnapshot, setCallSnapshot] = useState<CallSnapshot | null>(null);
   const [noteMap, setNoteMap] = useState<Record<string, string>>({});
-  const [showCallSheetPreview, setShowCallSheetPreview] = useState(false);
 
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -135,10 +253,14 @@ export function AskClientView({
   const willSendSketches =
     Boolean(plan.visualDecision) && !visualSentDirect && includeSketches;
   const replyWarnings = useMemo(() => detectSensitiveData(replyText), [replyText]);
-  const callWarnings = useMemo(
-    () => detectSensitiveData(callNotesText),
-    [callNotesText]
-  );
+  const allCallText = [
+    ...Object.values(callDrafts).flatMap((d) => [d.value, d.extra ?? ""]),
+    ...Object.values(noteMap),
+    extraCallDetails,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const callWarnings = detectSensitiveData(allCallText);
 
   // Single-pass async lock: once a reply is checked or call notes are saved, the flow stays forward.
   const asyncRoundDone =
@@ -241,12 +363,6 @@ export function AskClientView({
   const ruledOutList = derived.decisions.filter((d) => d.status === "ruled_out");
   const conflictCount = plan.conflictItems.length;
   const nonConflictOpenCount = stage3Items.length;
-  const conflictDecisionIds = new Set(plan.conflictItems.map((c) => c.decision));
-  const callSheetOtherOpen = derived.decisions.filter(
-    (d) =>
-      (d.status === "unclear" || d.status === "missing") &&
-      !conflictDecisionIds.has(d.id)
-  );
 
   // Delta after saving call notes
   const callConfirmedDelta = callSnapshot
@@ -349,16 +465,110 @@ export function AskClientView({
     onToast("Reply checked — review the updates below");
   }
 
-  function handleSaveCallNotes(e: React.FormEvent) {
+  function updateCallDraft(id: string, patch: Partial<CallDraft>) {
+    setCallDrafts((prev) => ({
+      ...prev,
+      [id]: { value: prev[id]?.value ?? "", extra: prev[id]?.extra ?? "", ...patch },
+    }));
+    setCallErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function handleValidateAndUpdateBrief(e: React.FormEvent) {
     e.preventDefault();
-    if (!callNotesText.trim()) return;
+    if (callWarnings.length > 0) return;
+
+    const nextErrors: Record<string, string> = {};
+    const validAnswers: Array<{ decision: string; value: string }> = [];
+
+    for (const item of stage3Items) {
+      const { value, error } = validateCallDraft(
+        item.decision.id,
+        callDrafts[item.decision.id]
+      );
+      if (error) nextErrors[item.decision.id] = error;
+      else if (value) validAnswers.push({ decision: item.decision.id, value });
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setCallErrors(nextErrors);
+      onToast("Fix the highlighted answer before updating");
+      return;
+    }
+
+    const crossAnswers: Array<{ decision: string; value: string }> = [];
+    for (const c of plan.conflictItems) {
+      if (c.acrossTopics && noteMap[c.id]?.trim()) {
+        crossAnswers.push({ decision: c.decision, value: noteMap[c.id].trim() });
+      }
+    }
+
+    // Route extra details: matching lines update brief fields; unmatched lines go to Remarks
+    const segments = splitRemarkSegments(extraCallDetails);
+    const matchedSegments: string[] = [];
+    const remarkLines: string[] = [];
+    for (const seg of segments) {
+      const found = extractFindingsLocally(seg);
+      if (found.length > 0) matchedSegments.push(seg);
+      else remarkLines.push(seg);
+    }
+
+    const fieldsSaved = validAnswers.length + crossAnswers.length;
+    if (fieldsSaved === 0 && matchedSegments.length === 0 && remarkLines.length === 0) {
+      onToast("Fill in at least one answer or note to update the brief");
+      return;
+    }
+
     setCallSnapshot({
       openCount: stage3Count,
       confirmedCount: confirmedList.length,
     });
-    onAddFollowUp(callNotesText.trim(), "call_notes");
-    setCallNotesText("");
-    setCallNotesSaved(true);
+
+    for (const ans of [...validAnswers, ...crossAnswers]) {
+      onAnswer(ans.decision, ans.value);
+    }
+    if (matchedSegments.length > 0) {
+      onAddFollowUp(matchedSegments.join("\n"), "call_notes");
+    }
+    if (remarkLines.length > 0) {
+      onAddRemarks(remarkLines);
+    }
+
+    setCallDrafts((prev) => {
+      const next = { ...prev };
+      for (const ans of validAnswers) delete next[ans.decision];
+      return next;
+    });
+    if (crossAnswers.length > 0) {
+      setNoteMap((prev) => {
+        const next = { ...prev };
+        for (const c of plan.conflictItems) {
+          if (c.acrossTopics && next[c.id]?.trim()) delete next[c.id];
+        }
+        return next;
+      });
+    }
+    setExtraCallDetails("");
+    setCallErrors({});
+    setCallSummary({
+      fieldsSaved,
+      matchedExtraLines: matchedSegments.length,
+      remarksAdded: remarkLines.length,
+    });
+
+    const parts: string[] = [];
+    if (fieldsSaved > 0) parts.push(`${fieldsSaved} ${fieldsSaved === 1 ? "answer" : "answers"} saved`);
+    if (matchedSegments.length > 0) {
+      parts.push(`${matchedSegments.length} ${matchedSegments.length === 1 ? "detail" : "details"} merged`);
+    }
+    if (remarkLines.length > 0) {
+      parts.push(`${remarkLines.length} ${remarkLines.length === 1 ? "remark" : "remarks"} added`);
+    }
+    onToast(`Brief updated — ${parts.join(" · ")}`);
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -1109,19 +1319,33 @@ export function AskClientView({
             callConfirmedDelta={callSnapshot ? callConfirmedDelta : null}
           />
 
-          {/* Post-call escape hatch when some items remain open */}
-          {callSnapshot !== null && !allSettled && (
-            <div className="br-no-print flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-3 text-[13px]">
+          {/* Post-validation update banner */}
+          {callSummary !== null && !allSettled && (
+            <div className="br-no-print flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--ok-border)] bg-[var(--ok-bg)] px-4 py-3 text-[13px]">
               <span className="text-[var(--text)]">
-                Call notes saved — <strong>{stage3Count}</strong> still open. Settle them below or finish editing in the brief.
+                <strong>Brief updated</strong> —{" "}
+                {[
+                  callSummary.fieldsSaved > 0
+                    ? `${callSummary.fieldsSaved} ${callSummary.fieldsSaved === 1 ? "answer" : "answers"} saved`
+                    : null,
+                  callSummary.matchedExtraLines > 0
+                    ? `${callSummary.matchedExtraLines} extra ${callSummary.matchedExtraLines === 1 ? "detail" : "details"} merged`
+                    : null,
+                  callSummary.remarksAdded > 0
+                    ? `${callSummary.remarksAdded} added to Remarks`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}{" "}
+                · <strong>{stage3Count}</strong> still open.
               </span>
               <button
                 type="button"
                 onClick={onGoToBrief}
-                className="br-press br-btn-subtle inline-flex shrink-0 items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
+                className="br-press inline-flex shrink-0 items-center gap-1.5 rounded-[7px] bg-[#f5f5f4] px-3 py-1.5 text-xs font-semibold text-[#08080a] hover:bg-white"
               >
                 Open brief
-                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
             </div>
           )}
@@ -1150,9 +1374,11 @@ export function AskClientView({
             </section>
           ) : (
             <>
-              {/* Remaining call sheet only */}
-              <section
-                className="br-no-print rounded-[12px] border p-5 sm:p-6"
+              {/* Single integrated Call sheet (answers + validation + remarks + print) */}
+              <form
+                onSubmit={handleValidateAndUpdateBrief}
+                noValidate
+                className="br-print-sheet rounded-[12px] border p-5 sm:p-6"
                 style={{
                   backgroundColor:
                     conflictCount > 0 ? "var(--danger-bg)" : "var(--bg-panel)",
@@ -1179,39 +1405,46 @@ export function AskClientView({
                       )}
                       Call sheet ({stage3Count})
                     </h2>
-                    <p className="mt-1 text-[13px] text-[var(--text-sec)]">
-                      Only what still needs a quick conversation.
+                    <p className="br-no-print mt-1 text-[13px] text-[var(--text-sec)]">
+                      Fill in answers during the call, then validate to update the brief.
+                    </p>
+                    <p className="br-print-only mt-1 text-xs">
+                      {project.title} · {derived.readinessLabel}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowCallSheetPreview((v) => !v)}
-                      className="br-press br-btn-ghost rounded-[8px] px-3 py-2 text-xs font-medium text-[var(--text-soft)]"
-                    >
-                      {showCallSheetPreview ? "Hide sheet" : "Preview"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowCallSheetPreview(true);
-                        setTimeout(() => window.print(), 120);
-                      }}
-                      className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13px] font-medium text-[var(--text)]"
-                    >
-                      <Printer className="h-4 w-4" strokeWidth={1.75} />
-                      Print call sheet
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="br-no-print br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13px] font-medium text-[var(--text)]"
+                  >
+                    <Printer className="h-4 w-4" strokeWidth={1.75} />
+                    Print call sheet
+                  </button>
                 </div>
+
+                {confirmedList.length > 0 && (
+                  <div className="br-print-only mt-4 border-t border-[var(--border)] pt-3">
+                    <h3 className="text-[12.5px] font-semibold">
+                      Already settled ({confirmedList.length})
+                    </h3>
+                    <ul className="mt-1.5 space-y-1 text-[12.5px]">
+                      {confirmedList.map((d) => (
+                        <li key={d.id}>
+                          <span className="font-medium">{d.title}:</span>{" "}
+                          {d.briefLine}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {plan.conflictItems.length > 0 && (
                   <div className="mt-4 space-y-2.5">
                     {plan.conflictItems.map((c) => (
                       <div
                         key={c.id}
-                        className="rounded-[9px] bg-[var(--bg-well)]/90 p-3.5"
+                        className="br-keep-together rounded-[9px] bg-[var(--bg-well)]/90 p-3.5"
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[13.5px] font-medium text-[var(--text)]">
@@ -1230,7 +1463,7 @@ export function AskClientView({
                         <p className="mt-1 text-[13px] text-[var(--text-sec)]">
                           A: &ldquo;{c.findingA.quote}&rdquo; (line {c.findingA.line}) · B: &ldquo;{c.findingB.quote}&rdquo; (line {c.findingB.line})
                         </p>
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <div className="br-no-print mt-2.5 flex flex-wrap items-center gap-2">
                           <input
                             type="text"
                             value={noteMap[c.id] ?? ""}
@@ -1293,7 +1526,7 @@ export function AskClientView({
                       const canMoveBack =
                         reason === "Direct to call" && !asyncRoundDone;
                       return (
-                        <li key={decision.id} className="py-3">
+                        <li key={decision.id} className="br-keep-together py-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-[13.5px] font-medium text-[var(--text)]">
@@ -1323,7 +1556,7 @@ export function AskClientView({
                               <button
                                 type="button"
                                 onClick={() => restoreToQuickAsk(decision.id)}
-                                className="br-press text-[11.5px] font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
+                                className="br-no-print br-press text-[11.5px] font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
                               >
                                 Move to ask
                               </button>
@@ -1332,143 +1565,73 @@ export function AskClientView({
                           <p className="mt-0.5 text-[13px] leading-snug text-[var(--text-sec)]">
                             {question}
                           </p>
+                          <div className="br-no-print mt-2.5">
+                            <CallAnswerInput
+                              decision={decision}
+                              draft={callDrafts[decision.id]}
+                              error={callErrors[decision.id]}
+                              onChange={(patch) => updateCallDraft(decision.id, patch)}
+                            />
+                          </div>
                         </li>
                       );
                     })}
                   </ul>
                 )}
-              </section>
 
-              {/* Printable 1-page Call Sheet */}
-              <section
-                className={`br-print-sheet rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 sm:p-8 ${
-                  showCallSheetPreview ? "br-view-enter block" : "hidden print:block"
-                }`}
-              >
-                <div className="border-b border-[var(--border)] pb-4">
-                  <h2 className="text-[19px] font-semibold text-[var(--text)]">
-                    One-page call sheet
-                  </h2>
+                {/* Extra details / unmatched notes -> Remarks section on the Brief */}
+                <div className="br-no-print mt-4 border-t border-[var(--border)] pt-4">
+                  <label
+                    htmlFor="call-extra-details"
+                    className="block text-[13px] font-medium text-[var(--text)]"
+                  >
+                    Anything else mentioned on the call?
+                    <span className="ml-1.5 font-normal text-[var(--text-dim)]">
+                      (optional)
+                    </span>
+                  </label>
                   <p className="mt-0.5 text-xs text-[var(--text-dim)]">
-                    {project.title} · {derived.readinessLabel}
+                    Details matching a brief field update it directly. Everything else is added under Remarks.
                   </p>
+                  <textarea
+                    id="call-extra-details"
+                    value={extraCallDetails}
+                    onChange={(e) => setExtraCallDetails(e.target.value)}
+                    rows={2}
+                    name="call-extra"
+                    maxLength={8000}
+                    placeholder="e.g. Client prefers evening check-ins after 6 PM. Invoice split 50/50."
+                    className="mt-2 w-full resize-none rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3 py-2.5 text-[13.5px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
+                  />
                 </div>
 
-                <div className="mt-5 grid gap-6 sm:grid-cols-2">
-                  <div>
-                    <h3 className="text-[12.5px] font-semibold text-[var(--text)]">
-                      Already settled ({confirmedList.length})
-                    </h3>
-                    <ul className="mt-2 space-y-1 text-[13px] text-[var(--text-soft)]">
-                      {confirmedList.length === 0 ? (
-                        <li className="text-[var(--text-dim)]">None yet.</li>
-                      ) : (
-                        confirmedList.map((d) => (
-                          <li key={d.id}>
-                            <span className="font-medium text-[var(--text)]">
-                              {d.title}:
-                            </span>{" "}
-                            {d.briefLine}
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  </div>
-                  <div>
-                    <h3 className="text-[12.5px] font-semibold text-[var(--text)]">
-                      Conflicts to settle ({plan.conflictItems.length})
-                    </h3>
-                    <ul className="mt-2 space-y-1.5 text-[13px] text-[var(--text-soft)]">
-                      {plan.conflictItems.length === 0 ? (
-                        <li className="text-[var(--text-dim)]">None.</li>
-                      ) : (
-                        plan.conflictItems.map((c) => (
-                          <li key={c.id}>
-                            <span className="font-medium text-[var(--text)]">
-                              {c.decisionTitle}:
-                            </span>{" "}
-                            &ldquo;{c.findingA.quote}&rdquo; vs &ldquo;
-                            {c.findingB.quote}&rdquo;
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  </div>
+                {callWarnings.length > 0 && (
+                  <p
+                    role="alert"
+                    className="br-no-print mt-3 flex items-center gap-1.5 text-xs"
+                    style={{ color: "var(--warn)" }}
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    {callWarnings.join(" · ")} — remove before updating the brief.
+                  </p>
+                )}
+
+                <div className="br-no-print mt-4 flex flex-wrap items-center justify-end gap-2.5">
+                  <button
+                    type="submit"
+                    disabled={callWarnings.length > 0}
+                    className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-45"
+                  >
+                    <Check className="h-4 w-4" strokeWidth={2.25} />
+                    Validate &amp; update brief
+                  </button>
                 </div>
 
-                <div className="mt-5 border-t border-[var(--border)] pt-4">
-                  <h3 className="text-[12.5px] font-semibold text-[var(--text)]">
-                    Other open points ({callSheetOtherOpen.length})
-                  </h3>
-                  {callSheetOtherOpen.length === 0 ? (
-                    <p className="mt-2 text-[13px] text-[var(--text-dim)]">None.</p>
-                  ) : (
-                    <ol className="mt-2 space-y-1.5 text-[13px] text-[var(--text-soft)]">
-                      {callSheetOtherOpen.map((d, i) => (
-                        <li key={d.id}>
-                          <span className="font-mono text-xs text-[var(--text-dim)]">
-                            {i + 1}.
-                          </span>{" "}
-                          <span className="font-medium text-[var(--text)]">
-                            {d.title}
-                          </span>{" "}
-                          — {formatDecisionQuestion(d, derived)}
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                </div>
-
-                <div className="mt-5 border-t border-[var(--border)] pt-4">
-                  <p className="text-xs text-[var(--text-dim)]">Call notes</p>
+                <div className="br-print-only mt-5 border-t border-[var(--border)] pt-3">
+                  <p className="text-xs">Call notes</p>
                   <div className="mt-2 h-24 rounded-[8px] border border-dashed border-[var(--border-strong)]" />
                 </div>
-              </section>
-
-              {/* Single wrap-up call notes box */}
-              <section className="br-no-print rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-5 sm:p-6">
-                <h2 className="text-[15.5px] font-semibold text-[var(--text)]">
-                  {callNotesSaved ? "Update call notes" : "After the call · save notes"}
-                </h2>
-                <p className="mt-1 text-[13px] text-[var(--text-sec)]">
-                  Paste what you agreed on the call. Original quotes stay intact beside new answers.
-                </p>
-
-                <form onSubmit={handleSaveCallNotes} className="mt-3">
-                  <textarea
-                    value={callNotesText}
-                    onChange={(e) => setCallNotesText(e.target.value)}
-                    rows={3}
-                    aria-label="Call notes"
-                    name="call-notes"
-                    maxLength={8000}
-                    placeholder="Example: Confirmed 5 pages. Launch end of next month once photos arrive…"
-                    className="w-full resize-none rounded-[9px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3.5 py-3 text-[14px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
-                  />
-
-                  {callWarnings.length > 0 && (
-                    <p
-                      role="alert"
-                      className="mt-2 flex items-center gap-1.5 text-xs"
-                      style={{ color: "var(--warn)" }}
-                    >
-                      <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      {callWarnings.join(" · ")} — remove before saving.
-                    </p>
-                  )}
-
-                  <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                    <button
-                      type="submit"
-                      disabled={!callNotesText.trim()}
-                      className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-[13px] font-semibold text-[#08080a] disabled:opacity-40"
-                    >
-                      Save call notes
-                      <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
-                    </button>
-                  </div>
-                </form>
-              </section>
+              </form>
             </>
           )}
 
@@ -1492,6 +1655,208 @@ export function AskClientView({
             </button>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function CallAnswerInput({
+  decision,
+  draft,
+  error,
+  onChange,
+}: {
+  decision: DecisionView;
+  draft: CallDraft | undefined;
+  error?: string;
+  onChange: (patch: Partial<CallDraft>) => void;
+}) {
+  const value = draft?.value ?? "";
+  const extra = draft?.extra ?? "";
+  const inputCls =
+    "w-full min-w-0 rounded-[7px] border bg-[var(--bg-rail)] px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none";
+  const borderStyle = {
+    borderColor: error ? "var(--danger-border)" : "var(--border-strong)",
+  };
+
+  const options = CHOICE_OPTIONS[decision.id];
+  if (options) {
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-1.5">
+          {options.map((opt) => {
+            const active = value === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onChange({ value: active ? "" : opt.value })}
+                className={`br-press rounded-[7px] border px-3 py-1.5 text-xs font-medium ${
+                  active
+                    ? "border-[var(--accent-ring)] bg-[var(--accent-soft)] text-[var(--accent-light)]"
+                    : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-soft)] hover:text-[var(--text)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        <input
+          type="text"
+          value={extra}
+          aria-label={`${decision.title} details`}
+          onChange={(e) => onChange({ extra: e.target.value })}
+          placeholder={
+            decision.id === "hosting_accounts"
+              ? "Extra note (optional, e.g. GoDaddy, Vercel)"
+              : decision.id === "post_launch_support"
+                ? "Extra note (optional, e.g. 3 months fixes)"
+                : "Extra note (optional)"
+          }
+          className={inputCls}
+          style={borderStyle}
+        />
+        {error && (
+          <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (decision.id === "budget") {
+    return (
+      <div className="space-y-1">
+        <div className="flex items-center overflow-hidden rounded-[7px] border bg-[var(--bg-rail)] focus-within:border-[var(--accent-ring)]" style={borderStyle}>
+          <span className="border-r border-[var(--border)] px-3 py-2 text-[13px] text-[var(--text-dim)]">
+            ₹
+          </span>
+          <input
+            type="text"
+            inputMode="numeric"
+            value={value}
+            aria-label={decision.title}
+            onChange={(e) => onChange({ value: e.target.value })}
+            placeholder="e.g. 45,000 or 40,000 – 60,000"
+            className="w-full min-w-0 bg-transparent px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--text-dim)] focus:outline-none"
+          />
+        </div>
+        {error && (
+          <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (decision.id === "pages") {
+    return (
+      <div className="space-y-1">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[120px_minmax(0,1fr)]">
+          <input
+            type="number"
+            min={1}
+            max={500}
+            value={value}
+            aria-label="Number of pages"
+            onChange={(e) => onChange({ value: e.target.value })}
+            placeholder="Count"
+            className={inputCls}
+            style={borderStyle}
+          />
+          <input
+            type="text"
+            value={extra}
+            aria-label="Page names"
+            onChange={(e) => onChange({ extra: e.target.value })}
+            placeholder="Page names (optional: Home, Services…)"
+            className={inputCls}
+            style={{ borderColor: "var(--border-strong)" }}
+          />
+        </div>
+        {error && (
+          <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (decision.id === "deadline") {
+    return (
+      <div className="space-y-1">
+        <input
+          type="date"
+          value={value}
+          aria-label={decision.title}
+          onChange={(e) => onChange({ value: e.target.value })}
+          className={`${inputCls} max-w-[210px]`}
+          style={{ ...borderStyle, colorScheme: "dark" }}
+        />
+        {error && (
+          <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (decision.id in SHORT_PLACEHOLDERS) {
+    return (
+      <div className="space-y-1">
+        <input
+          type="text"
+          value={value}
+          aria-label={decision.title}
+          onChange={(e) => onChange({ value: e.target.value })}
+          placeholder={SHORT_PLACEHOLDERS[decision.id]}
+          className={inputCls}
+          style={borderStyle}
+        />
+        {error && (
+          <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {decision.quickAnswers.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {decision.quickAnswers.map((ans) => (
+            <button
+              key={ans}
+              type="button"
+              onClick={() => onChange({ value: ans })}
+              className="br-press rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] text-[var(--text-sec)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+            >
+              {ans}
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        rows={2}
+        value={value}
+        aria-label={decision.title}
+        onChange={(e) => onChange({ value: e.target.value })}
+        placeholder={DESCRIPTIVE_PLACEHOLDERS[decision.id] ?? "Type the agreed answer…"}
+        className={`${inputCls} resize-y leading-relaxed`}
+        style={borderStyle}
+      />
+      {error && (
+        <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>
+          {error}
+        </p>
       )}
     </div>
   );
