@@ -11,43 +11,12 @@ import {
   Plus,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { DerivedProject } from "@/lib/schema";
 import { LAYOUT_SKETCHES, LayoutSketch } from "@/lib/sketches";
-import { ClientAnswer, SaveClientOptions, TraitMap } from "./useProjectActions";
 import { amountOf, isReversedRange, todayIso } from "@/lib/answers";
-import { clearTabData, useDraft } from "@/lib/drafts";
+import { useDraft } from "@/lib/drafts";
+import { ClientAnswer, ClientQuestion } from "@/lib/wire";
 import { SketchWireframe } from "./VisualSketchCard";
 import { StepHeading } from "./ui";
-
-export interface ClientQuestion {
-  decision: string;
-  title: string;
-  question: string;
-  quickAnswers: string[];
-  isConflict?: boolean;
-}
-
-/** Only the questions go to the client, never the message, notes or status. */
-export function clientQuestions(derived: DerivedProject, ids: string[]): ClientQuestion[] {
-  return ids.flatMap((id) => {
-    const d = derived.decisions.find((x) => x.id === id);
-    if (!d) return [];
-    const open = derived.openQuestions.find((q) => q.decision === id);
-    const conflict =
-      d.conflict && !d.conflict.resolved && !d.conflict.acrossTopics ? d.conflict : null;
-    return [
-      {
-        decision: id,
-        title: d.title,
-        question: open?.question ?? d.preparedQuestion,
-        quickAnswers: conflict
-          ? [conflict.findingA.quote, conflict.findingB.quote]
-          : d.clientAnswers,
-        isConflict: Boolean(conflict),
-      },
-    ];
-  });
-}
 
 type Card =
   | { kind: "question"; question: ClientQuestion }
@@ -199,15 +168,18 @@ export function ClientPortal({
   linkId,
   projectTitle,
   questions,
-  includeSketches,
+  sketchIds,
   onSubmit,
 }: {
   linkId: string;
   projectTitle: string;
   questions: ClientQuestion[];
-  includeSketches: boolean;
-  onSubmit: (answers: ClientAnswer[], traits: TraitMap, options?: SaveClientOptions) => void;
+  sketchIds: string[];
+  onSubmit: (answers: ClientAnswer[], callRequested: boolean) => Promise<void>;
 }) {
+  const sketches = LAYOUT_SKETCHES.filter((s) => sketchIds.includes(s.id));
+  const includeSketches = sketches.length > 0;
+  const [sending, setSending] = useState(false);
   const cards: Card[] = [
     ...questions.map((question): Card => ({ kind: "question", question })),
     ...(includeSketches ? [{ kind: "picture" as const }] : []),
@@ -234,14 +206,14 @@ export function ClientPortal({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const idx = Number(e.key) - 1;
-      if (e.key >= "1" && e.key <= String(LAYOUT_SKETCHES.length) && LAYOUT_SKETCHES[idx]) {
-        const chosen = LAYOUT_SKETCHES[idx];
+      const chosen = LAYOUT_SKETCHES.filter((s) => sketchIds.includes(s.id))[idx];
+      if (chosen) {
         setPickedSketchId((prev) => (prev === chosen.id ? null : chosen.id));
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [card.kind, setPickedSketchId]);
+  }, [card.kind, setPickedSketchId, sketchIds]);
 
   function go(to: number) {
     setForward(to > at);
@@ -273,15 +245,13 @@ export function ClientPortal({
     setPickedSketchId((prev) => (prev === sketch.id ? null : sketch.id));
   }
 
-  const pickedSketch = LAYOUT_SKETCHES.find((s) => s.id === pickedSketchId) ?? null;
+  const pickedSketch = sketches.find((s) => s.id === pickedSketchId) ?? null;
   const hasLookInQuestions = questions.some((q) => q.decision === "look_and_feel");
 
   const given = questions
     .map((q) => ({ ...q, text: (answers[q.decision] ?? "").trim() }))
     .filter((q) => q.text);
 
-  const skippedQuestions = questions.filter((q) => !(answers[q.decision] ?? "").trim());
-  const visualSkipped = includeSketches && !pickedSketch;
   const totalItems = questions.length + (includeSketches ? 1 : 0);
   const answeredCount = given.length + (includeSketches && pickedSketch ? 1 : 0);
   const skippedCount = totalItems - answeredCount;
@@ -290,7 +260,8 @@ export function ClientPortal({
     card.kind === "question" && Boolean(answers[card.question.decision]?.trim());
   const hasVisualPick = Boolean(pickedSketch);
 
-  function buildSubmission(requestCall: boolean) {
+  async function send(requestCall: boolean) {
+    if (sending) return;
     const out: ClientAnswer[] = given.map((a) => ({
       decision: a.decision,
       text: a.text,
@@ -301,22 +272,9 @@ export function ClientPortal({
         text: `Closest layout direction: ${pickedSketch.name} (not a final design)`,
       });
     }
-    const skippedDecisions = [
-      ...skippedQuestions.map((q) => q.decision),
-      ...(visualSkipped && !hasLookInQuestions ? ["look_and_feel"] : []),
-    ];
-    const options: SaveClientOptions | undefined = requestCall
-      ? {
-          requestCall: true,
-          skippedDecisions,
-          clientNote:
-            skippedDecisions.length === totalItems
-              ? "Client skipped the questions and requested a call."
-              : "Client requested a call for the remaining questions.",
-        }
-      : undefined;
-    clearTabData(linkId);
-    onSubmit(out, {}, options);
+    setSending(true);
+    await onSubmit(out, requestCall);
+    setSending(false);
   }
 
   return (
@@ -410,7 +368,7 @@ export function ClientPortal({
             </p>
 
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {LAYOUT_SKETCHES.map((sketch, idx) => {
+              {sketches.map((sketch, idx) => {
                 const selected = pickedSketchId === sketch.id;
                 return (
                   <button
@@ -575,12 +533,12 @@ export function ClientPortal({
               </button>
 
               <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center">
-                {skippedCount > 0 && !callRequested && (
+                {skippedCount > 0 && !callRequested && !sending && (
                   <button
                     type="button"
                     onClick={() => {
                       setCallRequested(true);
-                      buildSubmission(true);
+                      void send(true);
                     }}
                     className="btn btn-second min-h-13"
                   >
@@ -591,11 +549,13 @@ export function ClientPortal({
 
                 <button
                   type="button"
-                  disabled={!callRequested && answeredCount === 0}
-                  onClick={() => buildSubmission(callRequested)}
+                  disabled={sending || (!callRequested && answeredCount === 0)}
+                  onClick={() => void send(callRequested)}
                   className="btn btn-main min-h-13"
                 >
-                  {callRequested ? (
+                  {sending ? (
+                    "Sending…"
+                  ) : callRequested ? (
                     <>
                       <Phone size={18} aria-hidden="true" />
                       Send &amp; request a call

@@ -17,12 +17,14 @@ import {
   Trash2,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
-import { extractFindingsLocally } from "@/lib/analyzer";
-import { buildEscalationPlan, CallItem } from "@/lib/ask-plan";
+import { linesFound, Reading } from "@/lib/api";
+import { buildEscalationPlan, CallItem, clientQuestions } from "@/lib/ask-plan";
 import { isReversedRange, todayIso, withCurrency } from "@/lib/answers";
 import { readDraft, useDraft } from "@/lib/drafts";
 import { detectSensitiveData, sensitiveNotice } from "@/lib/rules";
 import { ConflictRecord, DecisionView, DerivedProject, Project } from "@/lib/schema";
+import { LAYOUT_SKETCHES } from "@/lib/sketches";
+import { ClientQuestion } from "@/lib/wire";
 
 type Stage = "send" | "reply" | "call";
 
@@ -174,6 +176,8 @@ export function AskClientView({
   derived,
   onBackToReview,
   onGoToBrief,
+  onRead,
+  aiOn,
   onAddFollowUp,
   onAddRemarks,
   onAnswer,
@@ -188,7 +192,13 @@ export function AskClientView({
   derived: DerivedProject;
   onBackToReview: () => void;
   onGoToBrief: () => void;
-  onAddFollowUp: (text: string, kind: "follow_up" | "call_notes") => { found: number };
+  onRead: (text: string) => Promise<Reading>;
+  aiOn: boolean;
+  onAddFollowUp: (
+    text: string,
+    kind: "follow_up" | "call_notes",
+    reading: Reading
+  ) => { found: number };
   onAddRemarks: (lines: string[]) => void;
   onAnswer: (decision: string, text: string) => void;
   onResolveConflict: (
@@ -196,11 +206,8 @@ export function AskClientView({
     resolution: "keep_a" | "keep_b" | "keep_tbc",
     note?: string
   ) => void;
-  onCreateLink: (
-    questionDecisions: string[],
-    includeSketches: boolean
-  ) => Promise<string>;
-  onRevokeLink: (linkId: string) => void;
+  onCreateLink: (questions: ClientQuestion[], sketchIds: string[]) => Promise<string>;
+  onRevokeLink: (linkId: string) => Promise<boolean>;
   onRouteToCall: (decision: string, direct: boolean) => void;
   onMoveToCall: (decision: string) => void;
   onToast: (msg: string) => void;
@@ -242,6 +249,7 @@ export function AskClientView({
       plan.hasFollowUpReply ||
       plan.hasSubmittedLink
   );
+  const [busy, setBusy] = useState<"link" | "reply" | "call" | null>(null);
   const [showMsgPreview, setShowMsgPreview] = useState(false);
   const linkSessionKey = `briefready.link.${project.id}`;
   const [lastRawUrl, setLastRawUrl] = useState<string | null>(() => {
@@ -462,10 +470,20 @@ export function AskClientView({
 
   async function handleCreateLink() {
     const ids = selectedQuick.map((q) => q.decision.id).slice(0, 5);
-    if (ids.length === 0 && !willSendSketches) return;
-    const rawToken = await onCreateLink(ids, willSendSketches);
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const url = `${origin}/c/${rawToken}`;
+    if (busy || (ids.length === 0 && !willSendSketches)) return;
+    setBusy("link");
+    let url: string;
+    try {
+      const sketchIds = willSendSketches ? LAYOUT_SKETCHES.map((s) => s.id) : [];
+      const rawToken = await onCreateLink(clientQuestions(derived, ids), sketchIds);
+      // The part after "#" is never sent to a server, so the secret stays out of logs.
+      url = `${window.location.origin}/c#${rawToken}`;
+    } catch {
+      onToast("The link could not be created. Copy the message instead.");
+      return;
+    } finally {
+      setBusy(null);
+    }
     setLastRawUrl(url);
     try {
       window.sessionStorage.setItem(linkSessionKey, url);
@@ -477,6 +495,20 @@ export function AskClientView({
     );
   }
 
+  async function handleDeleteLink(id: string, preview: string) {
+    if (!(await onRevokeLink(id))) {
+      onToast("The link is still active. Try again.");
+      return;
+    }
+    if (lastRawUrl?.includes(preview.slice(0, 6))) {
+      setLastRawUrl(null);
+      try {
+        window.sessionStorage.removeItem(linkSessionKey);
+      } catch {}
+    }
+    onToast("Link deleted. It no longer opens.");
+  }
+
   function toggleQuestion(id: string) {
     setExcludedIds((prev) => {
       const next = new Set(prev);
@@ -486,9 +518,10 @@ export function AskClientView({
     });
   }
 
-  function handleCheckReply(e: React.FormEvent) {
+  async function handleCheckReply(e: React.FormEvent) {
     e.preventDefault();
-    if (!replyText.trim() || replyWarnings.length > 0) return;
+    if (busy || !replyText.trim() || replyWarnings.length > 0) return;
+    const text = replyText.trim();
     const before: ReplySnapshot = {
       findingIds: new Set(project.findings.map((f) => f.id)),
       confirmedIds: new Set(
@@ -497,7 +530,10 @@ export function AskClientView({
       linkIds: answeredLinks.map((l) => l.id),
       source: "reply",
     };
-    const { found } = onAddFollowUp(replyText.trim(), "follow_up");
+    setBusy("reply");
+    const reading = await onRead(text);
+    setBusy(null);
+    const { found } = onAddFollowUp(text, "follow_up", reading);
     setReplyText("");
     setHasSentFirstAsk(true);
     if (found === 0) {
@@ -506,7 +542,11 @@ export function AskClientView({
     }
     setReplySnapshot(before);
     setClearedQuickIds(new Set());
-    onToast("Reply checked — review the updates below");
+    onToast(
+      aiOn && reading.source === "basic"
+        ? "Checked with the basic reader. Look for anything it missed."
+        : "Reply checked — review the updates below"
+    );
   }
 
   function updateCallDraft(id: string, patch: Partial<CallDraft>) {
@@ -522,9 +562,9 @@ export function AskClientView({
     });
   }
 
-  function handleValidateAndUpdateBrief(e: React.FormEvent) {
+  async function handleValidateAndUpdateBrief(e: React.FormEvent) {
     e.preventDefault();
-    if (callWarnings.length > 0) return;
+    if (busy || callWarnings.length > 0) return;
 
     const nextErrors: Record<string, string> = {};
     const validAnswers: Array<{ decision: string; value: string }> = [];
@@ -555,10 +595,25 @@ export function AskClientView({
     const segments = splitRemarkSegments(extraCallDetails);
     const matchedSegments: string[] = [];
     const remarkLines: string[] = [];
-    for (const seg of segments) {
-      const found = extractFindingsLocally(seg);
-      if (found.length > 0) matchedSegments.push(seg);
-      else remarkLines.push(seg);
+    let notes: Reading = { source: "basic", findings: [] };
+    if (segments.length > 0) {
+      setBusy("call");
+      const whole = segments.join("\n");
+      const reading = await onRead(whole);
+      setBusy(null);
+      const found = linesFound(whole, reading.findings);
+      const newLine = new Map<number, number>();
+      segments.forEach((seg, i) => {
+        if (!found.has(i + 1)) remarkLines.push(seg);
+        else newLine.set(i + 1, matchedSegments.push(seg));
+      });
+      notes = {
+        source: reading.source,
+        findings: reading.findings.flatMap((f) => {
+          const line = newLine.get(f.line);
+          return line ? [{ ...f, line }] : [];
+        }),
+      };
     }
 
     const fieldsSaved = validAnswers.length + crossAnswers.length;
@@ -576,7 +631,7 @@ export function AskClientView({
       onAnswer(ans.decision, ans.value);
     }
     if (matchedSegments.length > 0) {
-      onAddFollowUp(matchedSegments.join("\n"), "call_notes");
+      onAddFollowUp(matchedSegments.join("\n"), "call_notes", notes);
     }
     if (remarkLines.length > 0) {
       onAddRemarks(remarkLines);
@@ -625,7 +680,7 @@ export function AskClientView({
         >
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-mono text-[var(--text)]">
-              /c/{link.tokenPreview}
+              /c#{link.tokenPreview}
             </span>
             <span className="text-[var(--text-dim)]">
               {link.questionDecisions.length} Qs
@@ -656,16 +711,7 @@ export function AskClientView({
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (lastRawUrl?.includes(link.tokenPreview.slice(0, 6))) {
-                setLastRawUrl(null);
-                try {
-                  window.sessionStorage.removeItem(linkSessionKey);
-                } catch {}
-              }
-              onRevokeLink(link.id);
-              onToast("Link deleted. It no longer opens.");
-            }}
+            onClick={() => void handleDeleteLink(link.id, link.tokenPreview)}
             aria-label="Delete link"
             className="br-press -mr-3 grid h-10 w-10 shrink-0 place-items-center rounded-[6px] text-[var(--text-dim)] hover:text-[var(--danger)]"
           >
@@ -989,11 +1035,11 @@ export function AskClientView({
                 <button
                   type="button"
                   onClick={handleCreateLink}
-                  disabled={selectedQuick.length === 0 && !willSendSketches}
+                  disabled={busy === "link" || (selectedQuick.length === 0 && !willSendSketches)}
                   className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-45"
                 >
                   <Link2 className="h-4 w-4" strokeWidth={2} />
-                  Create client link
+                  {busy === "link" ? "Creating…" : "Create client link"}
                 </button>
 
                 <button
@@ -1077,10 +1123,7 @@ export function AskClientView({
                     </a>
                   </div>
                   <p className="w-full text-xs leading-relaxed text-[var(--text-soft)]">
-                    This link opens the client questionnaire. Once completed, answers are fetched back into the app automatically.{" "}
-                    <span className="text-[var(--text-dim)]">
-                      (Same browser only until backend hosting is live.)
-                    </span>
+                    This link opens the client questionnaire. Once completed, answers are fetched back into the app automatically.
                   </p>
                 </div>
               )}
@@ -1359,6 +1402,7 @@ export function AskClientView({
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                   rows={4}
+                  readOnly={busy === "reply"}
                   aria-label="Client reply"
                   name="reply"
                   maxLength={8000}
@@ -1387,10 +1431,10 @@ export function AskClientView({
                   </button>
                   <button
                     type="submit"
-                    disabled={!replyText.trim() || replyWarnings.length > 0}
+                    disabled={busy === "reply" || !replyText.trim() || replyWarnings.length > 0}
                     className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-40"
                   >
-                    Check reply
+                    {busy === "reply" ? "Checking…" : "Check reply"}
                     <ArrowRight className="h-4 w-4" strokeWidth={2} />
                   </button>
                 </div>
@@ -1718,6 +1762,7 @@ export function AskClientView({
                     value={extraCallDetails}
                     onChange={(e) => setExtraCallDetails(e.target.value)}
                     rows={2}
+                    readOnly={busy === "call"}
                     name="call-extra"
                     maxLength={8000}
                     placeholder="e.g. Client prefers evening check-ins after 6 PM. Invoice split 50/50."
@@ -1739,11 +1784,11 @@ export function AskClientView({
                 <div className="br-no-print mt-4 flex flex-wrap items-center justify-end gap-2.5">
                   <button
                     type="submit"
-                    disabled={callWarnings.length > 0}
+                    disabled={busy === "call" || callWarnings.length > 0}
                     className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-45"
                   >
                     <Check className="h-4 w-4" strokeWidth={2.25} />
-                    Validate &amp; update brief
+                    {busy === "call" ? "Reading your notes…" : "Validate & update brief"}
                   </button>
                 </div>
 

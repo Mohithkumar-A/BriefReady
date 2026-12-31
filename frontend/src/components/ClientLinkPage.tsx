@@ -1,53 +1,75 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { useParams } from "next/navigation";
-import { ReactNode, useEffect, useState } from "react";
-import { deriveProject } from "@/lib/derive";
-import { ClientLink, Project } from "@/lib/schema";
+import { ReactNode, useCallback, useEffect, useState } from "react";
+import { linkApi } from "@/lib/api";
+import { clearTabData } from "@/lib/drafts";
 import { hashToken } from "@/lib/storage";
-import { workspace } from "@/lib/workspace";
-import { ClientPortal, clientQuestions } from "./ClientPortal";
-import { linkState, saveClientAnswers } from "./useProjectActions";
+import { ClientAnswer, OpenedLink } from "@/lib/wire";
+import { ClientPortal } from "./ClientPortal";
 import { CopyButton, StepHeading } from "./ui";
 
 type State =
-  | { status: "loading" }
-  | { status: "closed" }
-  | { status: "answered" }
-  | { status: "done"; callRequested?: boolean }
-  | { status: "failed"; answers: string }
-  | { status: "ready"; project: Project; link: ClientLink };
+  | { status: "loading" | "closed" | "answered" | "offline" }
+  | { status: "done"; callRequested: boolean }
+  | { status: "failed"; answers: ClientAnswer[]; open: OpenedLink; draftId: string }
+  | { status: "ready"; open: OpenedLink; draftId: string };
 
-async function findLink(token: string): Promise<State> {
-  const hash = await hashToken(token);
-  for (const project of workspace.getSnapshot().store.projects) {
-    const link = project.clientLinks.find((l) => l.tokenHash === hash);
-    if (!link) continue;
-    const state = linkState(link);
-    return state === "open" ? { status: "ready", project, link } : { status: state };
+/** The secret sits after "#", a part that browsers never send to a server. */
+const tokenInAddress = () => window.location.hash.slice(1);
+
+async function openLink(token: string): Promise<State> {
+  if (!/^[0-9a-f]{48}$/.test(token)) return { status: "closed" };
+  try {
+    const found = await linkApi.open(token);
+    if (found.state !== "open") return { status: found.state };
+    return { status: "ready", open: found, draftId: (await hashToken(token)).slice(0, 16) };
+  } catch {
+    return { status: "offline" };
   }
-  return { status: "closed" };
 }
 
 export function ClientLinkPage() {
-  const { token } = useParams<{ token: string }>();
   const [state, setState] = useState<State>({ status: "loading" });
 
+  const load = useCallback(async () => {
+    const token = tokenInAddress();
+    const next = await openLink(token);
+    // The address may have changed while the first link was still opening.
+    if (token === tokenInAddress()) setState(next);
+  }, []);
+
   useEffect(() => {
-    let current = true;
-    findLink(token)
-      .catch((): State => ({ status: "closed" }))
-      .then((s) => {
-        if (current) setState(s);
-      });
+    const start = setTimeout(load, 0);
+    window.addEventListener("hashchange", load);
     return () => {
-      current = false;
+      clearTimeout(start);
+      window.removeEventListener("hashchange", load);
     };
-  }, [token]);
+  }, [load]);
 
   if (state.status === "loading") {
-    return <p className="mx-auto max-w-[44rem] text-soft">Opening your questions…</p>;
+    return <p className="mx-auto max-w-[48rem] text-soft">Opening your questions…</p>;
+  }
+
+  if (state.status === "offline") {
+    return (
+      <Notice title="Your questions could not be opened">
+        Check your connection and try again.
+        <span className="mt-5 block">
+          <button
+            type="button"
+            className="btn btn-main"
+            onClick={() => {
+              setState({ status: "loading" });
+              void load();
+            }}
+          >
+            Try again
+          </button>
+        </span>
+      </Notice>
+    );
   }
 
   if (state.status === "closed") {
@@ -71,47 +93,59 @@ export function ClientLinkPage() {
       <Notice
         title={
           state.callRequested
-            ? "Saved — we’ll cover the rest on a quick call"
-            : "Thank you, your answers are saved"
+            ? "Sent. We’ll cover the rest on a quick call"
+            : "Thank you, your answers were sent"
         }
         done
       >
-        {state.callRequested
-          ? "Your answers are saved and the skipped questions have been moved to the call sheet. You can close this page now."
-          : "You can close this page now."}
+        You can close this page now.
       </Notice>
     );
   }
 
   if (state.status === "failed") {
     return (
-      <Notice title="Your answers could not be saved">
-        This browser does not keep them. Copy your answers and send them in your chat instead.
-        <span className="mt-5 block">
-          <CopyButton label="Copy my answers" getText={() => state.answers} />
+      <Notice title="Your answers could not be sent">
+        They are still here. Check your connection and try again, or copy them and send them in
+        your chat.
+        <span className="mt-5 flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            className="btn btn-main"
+            onClick={() => setState({ status: "ready", open: state.open, draftId: state.draftId })}
+          >
+            Try again
+          </button>
+          {state.answers.length > 0 && (
+            <CopyButton
+              label="Copy my answers"
+              className="btn btn-second"
+              getText={() => state.answers.map((a) => a.text).join("\n")}
+            />
+          )}
         </span>
       </Notice>
     );
   }
 
-  const { project, link } = state;
+  if (state.status !== "ready") return null;
+
+  const { open, draftId } = state;
   return (
     <ClientPortal
-      linkId={link.id}
-      projectTitle={project.title}
-      questions={clientQuestions(deriveProject(project), link.questionDecisions)}
-      includeSketches={link.includeSketches}
-      onSubmit={(answers, traits, options) => {
-        const found = saveClientAnswers(project.id, link.id, answers, traits, options);
-        if (found !== "open") {
-          setState({ status: found });
-          return;
+      key={draftId}
+      linkId={draftId}
+      projectTitle={open.title}
+      questions={open.questions}
+      sketchIds={open.sketchIds}
+      onSubmit={async (answers, callRequested) => {
+        try {
+          const { state: result } = await linkApi.answer(tokenInAddress(), answers, callRequested);
+          clearTabData(draftId);
+          setState(result === "saved" ? { status: "done", callRequested } : { status: result });
+        } catch {
+          setState({ status: "failed", answers, open, draftId });
         }
-        setState(
-          workspace.getSnapshot().saveFailed
-            ? { status: "failed", answers: answers.map((a) => a.text).join("\n") }
-            : { status: "done", callRequested: options?.requestCall }
-        );
       }}
     />
   );

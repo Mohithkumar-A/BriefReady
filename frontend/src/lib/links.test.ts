@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
-import { linkState, saveClientAnswers } from "@/components/useProjectActions";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyClientAnswers } from "@/components/useProjectActions";
+import { readText } from "./api";
 import { buildEscalationPlan } from "./ask-plan";
 import { deriveProject } from "./derive";
 import { clearTabData, readDraft, writeDraft } from "./drafts";
@@ -26,45 +27,54 @@ function open(change: Partial<ClientLink> = {}): Project {
   return p;
 }
 const saved = () => workspace.getSnapshot().store.projects[0];
-const send = (p: Project, text = "₹50,000") =>
-  saveClientAnswers(p.id, link.id, [{ decision: "budget", text }], {});
+const send = (p: Project, text = "₹50,000", callRequested = false) =>
+  applyClientAnswers(p.id, link.id, {
+    answers: text ? [{ decision: "budget", text }] : [],
+    callRequested,
+    submittedAt: "2026-12-31T10:00:00.000Z",
+  });
 
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   workspace.reset();
 });
+afterEach(() => vi.unstubAllGlobals());
 
-describe("client links", () => {
-  it("accept one set of answers and refuse a second", () => {
+describe("answers collected from a client link", () => {
+  it("are put in once, even when two looks bring the same ones", () => {
     const p = open();
-    expect(send(p)).toBe("open");
-    expect(send(p, "₹1")).toBe("answered");
-    expect(decision(deriveProject(saved()), "budget").briefLine).toBe("₹50,000");
+    expect(send(p)).toBe(true);
+    expect(send(p, "₹1")).toBe(false);
+    expect(decision(deriveProject(saved()), "budget")).toMatchObject({
+      briefLine: "₹50,000", sourceBadge: "Confirmed by the client",
+    });
   });
 
-  it("refuse answers once deleted or expired", () => {
-    for (const change of [
-      { revokedAt: "2026-12-31T00:00:00.000Z" },
-      { expiresAt: "2020-01-01T00:00:00.000Z" },
-    ]) {
-      expect(send(open(change))).toBe("closed");
-      expect(saved().choices).toEqual([]);
-    }
-    expect(linkState(undefined)).toBe("closed");
-  });
-
-  it("notice a deletion made in another tab while the client was typing", () => {
+  it("are not put in after another tab already did", () => {
     const p = open();
-    const other = { ...p, clientLinks: [{ ...link, revokedAt: "2026-12-31T00:00:00.000Z" }] };
+    const other = { ...p, clientLinks: [{ ...link, submittedAt: "2026-12-31T00:00:00.000Z" }] };
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({ version: 1, activeProjectId: p.id, projects: [other] })
     );
-    expect(send(p)).toBe("closed");
+    expect(send(p)).toBe(false);
   });
 
-  it("deleting an answered link keeps the answers and the finished round", () => {
+  it("are ignored for a link the freelancer deleted", () => {
+    expect(send(open({ revokedAt: "2026-12-31T00:00:00.000Z" }))).toBe(false);
+    expect(saved().choices).toEqual([]);
+  });
+
+  it("send skipped questions to the call sheet when a call was asked for", () => {
+    const p = open({ includeSketches: true });
+    send(p, "", true);
+    const routed = saved().choices.flatMap((c) => (c.type === "route_to_call" ? [c.decision] : []));
+    expect(routed).toEqual(["budget", "look_and_feel"]);
+    expect(saved().clientLinks[0].clientNote).toContain("requested a call");
+  });
+
+  it("stay when the answered link is deleted, and the round stays finished", () => {
     const p = open();
     send(p);
     const after = saved();
@@ -93,6 +103,40 @@ describe("the question round", () => {
     expect(decision(d, "budget").status).toBe("unclear");
     const { quickItems, callItems } = buildEscalationPlan(p, d);
     expect([...quickItems, ...callItems].map((q) => q.decision.id)).toContain("budget");
+  });
+});
+
+describe("reading a message", () => {
+  const text = "Need a clinic website. Budget is ₹60,000";
+  const reply = (body: object, ok = true) =>
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok, json: async () => body })));
+
+  it("uses the AI's phrases when they are really in the text", async () => {
+    const f = { line: 1, quote: "₹60,000", decision: "budget", reading: "stated", label: "₹60,000" };
+    reply({ source: "ai", findings: [f] });
+    expect(await readText(text)).toEqual({ source: "ai", findings: [f] });
+  });
+
+  it("falls back to the word lists on any failure or empty result", async () => {
+    const failures = [
+      () => reply({}, false),
+      () => reply({ nonsense: 1 }),
+      () => reply({ source: "basic", findings: [] }),
+      () => reply({ source: "ai", findings: [] }),
+      () => vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("offline")))),
+    ];
+    for (const fail of failures) {
+      fail();
+      const r = await readText(text);
+      expect(r.source).toBe("basic");
+      expect(r.findings.map((x) => x.quote)).toContain("₹60,000");
+    }
+  });
+
+  it("keeps a message with a password in this browser", async () => {
+    reply({});
+    await readText(`${text} password: hunter22`);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 

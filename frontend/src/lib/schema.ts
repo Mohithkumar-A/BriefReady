@@ -185,6 +185,8 @@ export const ClientLinkSchema = z.object({
   revokedAt: z.string().nullable(),
   submittedAt: z.string().nullable(),
   clientNote: z.string().optional(),
+  /** Collects the answers and deletes the link. Links from before the server have none. */
+  ownerKey: z.string().optional(),
 });
 export type ClientLink = z.infer<typeof ClientLinkSchema>;
 

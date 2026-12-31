@@ -26,6 +26,8 @@ async function post<S extends z.ZodType>(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(wait),
+    // A small request still goes out when the page is being closed.
+    keepalive: path === "links/delete",
   });
   if (!response.ok) throw new Error(`${path} was refused`);
   return reply.parse(await response.json());

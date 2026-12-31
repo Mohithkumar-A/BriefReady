@@ -20,6 +20,7 @@ export function IntakeComposer({
   onLoadSample,
   onImportFile,
   isAnalyzing,
+  reader,
   corruptedRaw,
   onDownloadCorrupted,
   onDismissCorrupted,
@@ -31,6 +32,8 @@ export function IntakeComposer({
   onLoadSample: (sample: SampleRequest) => void;
   onImportFile: (file: File) => void;
   isAnalyzing: boolean;
+  /** Who reads the text, or null when it never leaves this browser. */
+  reader: string | null;
   corruptedRaw: string | null;
   onDownloadCorrupted: () => void;
   onDismissCorrupted: () => void;
@@ -137,6 +140,7 @@ export function IntakeComposer({
               if (error) setError(null);
             }}
             rows={6}
+            readOnly={isAnalyzing}
             maxLength={MAX_LEN + 100}
             placeholder="Example: Build a modern website quickly"
             className="min-h-[152px] w-full resize-none bg-transparent px-4 py-4 text-[15.5px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-dim)] focus:outline-none sm:min-h-[176px]"
@@ -202,7 +206,9 @@ export function IntakeComposer({
         )}
 
         <p className="mt-3 text-xs text-[var(--text-dim)]">
-          Stays in this browser. No sign-up needed.
+          {reader
+            ? `Read by ${reader}, then kept only in this browser. No sign-up needed.`
+            : "Stays in this browser. No sign-up needed."}
         </p>
       </form>
 

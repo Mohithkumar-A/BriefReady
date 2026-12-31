@@ -32,5 +32,6 @@ npm run dev
 ## Notes
 
 - No sign-up. The app opens on the message box.
-- Everything runs and is saved in the browser. No API key is needed, and no message leaves the computer.
-- There is no server yet, so a client link opens only in the browser that made it. Reading by AI and links that work anywhere are the next stage.
+- Projects are saved in the browser. The server keeps only the questions and answers of a client link, for 14 days at most.
+- Without an AI key the app uses its built-in reader, and no message leaves the computer.
+- To try everything on your own computer, copy `frontend/.env.example` to `frontend/.env.local`. The local database needs no account.

@@ -1,3 +1,4 @@
+import type { ClientQuestion } from "./wire";
 import { PRIORITY_RANK } from "./decisions";
 import { ConflictRecord, DecisionView, DerivedProject, Project } from "./schema";
 
@@ -130,4 +131,26 @@ export function buildEscalationPlan(project: Project, derived: DerivedProject): 
     hasFollowUpReply,
     hasSubmittedLink: answeredLinks.length > 0,
   };
+}
+
+/** Only the questions go to the client, never the message, notes or status. */
+export function clientQuestions(derived: DerivedProject, ids: string[]): ClientQuestion[] {
+  return ids.flatMap((id) => {
+    const d = derived.decisions.find((x) => x.id === id);
+    if (!d) return [];
+    const open = derived.openQuestions.find((q) => q.decision === id);
+    const conflict =
+      d.conflict && !d.conflict.resolved && !d.conflict.acrossTopics ? d.conflict : null;
+    return [
+      {
+        decision: id,
+        title: d.title,
+        question: (open?.question ?? d.preparedQuestion).slice(0, 600),
+        quickAnswers: conflict
+          ? [conflict.findingA.quote, conflict.findingB.quote]
+          : d.clientAnswers,
+        isConflict: Boolean(conflict),
+      },
+    ];
+  });
 }

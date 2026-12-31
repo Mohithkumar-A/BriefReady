@@ -15,18 +15,27 @@ The browser app: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4.
 
 ## How it works
 
-1. `src/lib/analyzer.ts` finds phrases in the client's message.
+1. `src/server/reading.ts` asks an AI model for phrases in the client's message. If that fails, `src/lib/analyzer.ts` finds them with word lists.
 2. `src/lib/rules.ts` checks each quote against the message and sorts it.
 3. `src/lib/derive.ts` works out everything on screen from the messages, the phrases and the choices made. It is one pure function, so the check, the questions and the brief cannot disagree.
 4. Choices are only ever added, never overwritten.
 
-Work is saved in the browser's local storage (`src/lib/storage.ts`, `src/lib/workspace.ts`). There is no server yet, so a client link opens only in the browser that made it.
+Work is saved in the browser's local storage (`src/lib/storage.ts`, `src/lib/workspace.ts`). Client links are kept on the server (`src/server/links.ts`) in Postgres: Neon online, or a small local database when `LOCAL_DATABASE` is set.
+
+## Server
+
+| Path | What it does |
+|---|---|
+| `/api/read` | Finds phrases in a message with AI |
+| `/api/links/create`, `open`, `answer`, `results`, `delete` | The life of a client link |
+
+All requests go through `src/server/http.ts`, which refuses other websites, wrong shapes and oversized input. Daily limits are in `src/server/limits.ts`. Settings are listed in `.env.example`.
 
 ## Where the screens are
 
 | Step | File in `src/components` |
 |---|---|
-| Paste | `StartScreen.tsx`, `LiveExample.tsx` |
+| Paste | `IntakeComposer.tsx` |
 | Check | `CheckScreen.tsx`, `FullList.tsx` |
 | Ask | `AskClientView.tsx`, with its sorting rules in `src/lib/ask-plan.ts` |
 | Client's page | `ClientLinkPage.tsx`, `VisualSketchCard.tsx` |

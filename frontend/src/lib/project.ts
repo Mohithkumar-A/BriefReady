@@ -1,4 +1,5 @@
 import { extractFindingsLocally } from "./analyzer";
+import type { Reading } from "./api";
 import { ingestFindingInputs } from "./rules";
 import { SampleRequest } from "./samples";
 import { Choice, Message, Project, StoredFinding } from "./schema";
@@ -18,7 +19,8 @@ export function readMessage(
   rawText: string,
   kind: Message["kind"],
   label: string,
-  byHand = false
+  byHand = false,
+  reading?: Reading
 ): { message: Message; findings: StoredFinding[] } {
   const message: Message = {
     id: makeId("msg"),
@@ -26,23 +28,29 @@ export function readMessage(
     label,
     rawText,
     createdAt: new Date().toISOString(),
-    analyzedMode: byHand ? "manual_fallback" : "local_demo",
+    analyzedMode: byHand ? "manual_fallback" : reading?.source === "ai" ? "api" : "local_demo",
   };
-  const inputs = byHand ? [] : extractFindingsLocally(rawText);
+  const inputs = byHand ? [] : reading?.findings ?? extractFindingsLocally(rawText);
   const { stored } = ingestFindingInputs(inputs, message, "ai", () => makeId("f"));
   return { message, findings: stored };
 }
 
 export function buildProject(
   rawText: string,
-  options: { isDesignWork?: boolean; byHand?: boolean; sample?: SampleRequest } = {}
+  options: {
+    isDesignWork?: boolean;
+    byHand?: boolean;
+    sample?: SampleRequest;
+    reading?: Reading;
+  } = {}
 ): Project {
   const { sample } = options;
   const { message, findings } = readMessage(
     rawText,
     "initial",
     sample ? "Client's message (example)" : "Client's message",
-    options.byHand
+    options.byHand,
+    options.reading
   );
   return {
     ...createEmptyProject(

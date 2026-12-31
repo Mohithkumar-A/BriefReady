@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0 (2026-12-31)
+
+BriefReady now has a server.
+
+- **AI reading:** pasted messages, client replies and call notes are read by an AI model. It only finds phrases. The app's own rules still check every quote and decide what is confirmed.
+- **Always a result:** if the AI is slow, down, switched off or over its daily limit, the built-in reader takes over and the app says so.
+- **Client links work on any device.** Answers appear on the Ask screen by themselves.
+- **Private by design:** links are stored only as fingerprints, can be answered once, and are erased after 14 days, when deleted, or when their project is deleted. The secret part of a link never reaches a server log.
+- **Text with a password, key, card number or one-time code** is never sent to the AI.
+- If a client loses their connection while sending, their answers stay on the page.
+- Any AI provider that accepts the OpenAI chat format can be used, through settings.
+
 ## 1.1.0 (2026-12-31)
 
 New in this version:

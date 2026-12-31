@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { linkApi, Reading, readText } from "@/lib/api";
 import { deriveProject } from "@/lib/derive";
 import { readMessage, withoutNew } from "@/lib/project";
 import { ingestFindingInputs } from "@/lib/rules";
@@ -8,12 +9,12 @@ import {
   AIReading,
   BriefSection,
   Choice,
-  ClientLink,
   ConflictRecord,
   Priority,
   Project,
 } from "@/lib/schema";
 import { generateSecureToken, makeId } from "@/lib/storage";
+import { ClientQuestion, LinkResults } from "@/lib/wire";
 import { workspace } from "@/lib/workspace";
 
 type NewChoice = Choice extends infer C
@@ -23,15 +24,6 @@ type NewChoice = Choice extends infer C
   : never;
 
 export type Stance = "like" | "dislike" | "neutral";
-export type TraitMap = Record<string, Record<string, Stance>>;
-export type ClientAnswer = { decision: string; text: string };
-export type SaveClientOptions = {
-  requestCall?: boolean;
-  skippedDecisions?: string[];
-  clientNote?: string;
-};
-
-const LINK_DAYS = 14;
 
 function change(projectId: string, fn: (p: Project) => Project): void {
   workspace.update((store) => ({
@@ -51,77 +43,65 @@ function choose(projectId: string, ...choices: NewChoice[]): void {
   change(projectId, (p) => ({ ...p, choices: [...p.choices, ...stamped(choices)] }));
 }
 
-export type LinkState = "open" | "answered" | "closed";
-
-/** A deleted or expired link is closed, and a link can be answered once. */
-export function linkState(link: ClientLink | undefined, now = Date.now()): LinkState {
-  if (!link || link.revokedAt || new Date(link.expiresAt).getTime() < now) return "closed";
-  return link.submittedAt ? "answered" : "open";
-}
-
 /**
- * Saves a client's confirmed answers, if the link still accepts them. The link
- * is looked up again at that moment: it may have been deleted while the client
- * was typing. Returns how the link stood; only "open" means it was saved.
+ * Puts a client's answers into the project, once. Questions they skipped go to
+ * the call sheet when they asked for a call. False when there is nothing to do.
  */
-export function saveClientAnswers(
+export function applyClientAnswers(
   projectId: string,
   linkId: string,
-  answers: ClientAnswer[],
-  traits: TraitMap,
-  options?: SaveClientOptions
-): LinkState {
-  const skipped =
-    options?.requestCall && options.skippedDecisions?.length
-      ? Array.from(new Set(options.skippedDecisions))
-      : [];
-  const nextChoices: NewChoice[] = [
-    ...answers.map((a): NewChoice => ({
-      type: "client_confirm_answer",
-      decision: a.decision,
-      answerText: a.text,
-    })),
-    ...Object.entries(traits).flatMap(([sketchId, marks]) =>
-      Object.entries(marks).map(([traitId, stance]): NewChoice => ({
-        type: "visual_trait_mark",
-        sketchId,
-        traitId,
-        stance,
-        actor: "client",
-      }))
-    ),
-    ...skipped.map((decision): NewChoice => ({
-      type: "route_to_call",
-      decision,
-      direct: true,
-    })),
-  ];
-  const found: { state: LinkState } = { state: "closed" };
+  results: Pick<LinkResults, "answers" | "callRequested" | "submittedAt">
+): boolean {
+  let applied = false;
   workspace.update((store) => {
     const project = store.projects.find((p) => p.id === projectId);
-    found.state = linkState(project?.clientLinks.find((l) => l.id === linkId));
-    if (!project || found.state !== "open") return store;
-    const now = new Date().toISOString();
+    const link = project?.clientLinks.find((l) => l.id === linkId);
+    // Another tab may have brought them in already.
+    if (!project || !link || link.submittedAt || link.revokedAt) return store;
+    applied = true;
+    const asked = [...link.questionDecisions, ...(link.includeSketches ? ["look_and_feel"] : [])];
+    const given = new Set(results.answers.map((a) => a.decision));
+    const skipped = results.callRequested ? asked.filter((d) => !given.has(d)) : [];
     const next: Project = {
       ...project,
-      choices: [...project.choices, ...stamped(nextChoices)],
+      choices: [
+        ...project.choices,
+        ...stamped([
+          ...results.answers.map((a): NewChoice => ({
+            type: "client_confirm_answer",
+            decision: a.decision,
+            answerText: a.text,
+          })),
+          ...skipped.map((decision): NewChoice => ({
+            type: "route_to_call",
+            decision,
+            direct: true,
+          })),
+        ]),
+      ],
       clientLinks: project.clientLinks.map((l) =>
         l.id === linkId
           ? {
               ...l,
-              submittedAt: now,
-              ...(options?.clientNote ? { clientNote: options.clientNote } : {}),
+              submittedAt: results.submittedAt,
+              ...(results.callRequested
+                ? {
+                    clientNote:
+                      given.size === 0
+                        ? "Client skipped the questions and requested a call."
+                        : "Client requested a call for the remaining questions.",
+                  }
+                : {}),
             }
           : l
       ),
-      updatedAt: now,
+      updatedAt: new Date().toISOString(),
     };
     return { ...store, projects: store.projects.map((p) => (p.id === projectId ? next : p)) };
   });
-  return found.state;
+  return applied;
 }
 
-/** Everything a person can do to one project. Every choice is added, none is overwritten. */
 export function useProjectActions(projectId: string) {
   return useMemo(
     () => ({
@@ -237,7 +217,14 @@ export function useProjectActions(projectId: string) {
       },
 
       /** Adds a reply or call notes and says what changed. */
-      addReply(text: string, kind: "follow_up" | "call_notes") {
+      /** Reads text with this project's own topics included. */
+      read(text: string): Promise<Reading> {
+        const project = workspace.getSnapshot().store.projects.find((p) => p.id === projectId);
+        const topics = (project?.customDecisions ?? []).map((d) => ({ id: d.id, title: d.title }));
+        return readText(text, topics.slice(0, 30));
+      },
+
+      addReply(text: string, kind: "follow_up" | "call_notes", reading: Reading) {
         const find = () =>
           workspace.getSnapshot().store.projects.find((p) => p.id === projectId);
         const project = find();
@@ -245,7 +232,13 @@ export function useProjectActions(projectId: string) {
         const before = deriveProject(project).counts;
         const nth = project.messages.filter((m) => m.kind === kind).length + 1;
         const name = kind === "call_notes" ? "Call notes" : "Client's reply";
-        const { message, findings } = readMessage(text, kind, nth > 1 ? `${name} ${nth}` : name);
+        const { message, findings } = readMessage(
+          text,
+          kind,
+          nth > 1 ? `${name} ${nth}` : name,
+          false,
+          reading
+        );
         change(projectId, (p) => ({
           ...p,
           messages: [...p.messages, message],
@@ -259,45 +252,56 @@ export function useProjectActions(projectId: string) {
         };
       },
 
-      async createLink(questionDecisions: string[], includeSketches: boolean): Promise<string> {
-        const { rawToken, tokenHash, tokenPreview } = await generateSecureToken();
-        const now = Date.now();
+      /** Saves the link on the server. Returns the secret for its address. */
+      async createLink(questions: ClientQuestion[], sketchIds: string[]): Promise<string> {
+        const client = await generateSecureToken();
+        const owner = await generateSecureToken();
+        const project = workspace.getSnapshot().store.projects.find((p) => p.id === projectId);
+        if (!project) throw new Error("The project is gone");
+        const { expiresAt } = await linkApi.create({
+          clientHash: client.tokenHash,
+          ownerHash: owner.tokenHash,
+          title: project.title.trim().slice(0, 200) || "Your project",
+          questions,
+          sketchIds,
+        });
         change(projectId, (p) => ({
           ...p,
           clientLinks: [
             {
               id: makeId("lnk"),
-              tokenPreview,
-              tokenHash,
-              questionDecisions: questionDecisions.slice(0, 5),
-              includeSketches,
-              createdAt: new Date(now).toISOString(),
-              expiresAt: new Date(now + LINK_DAYS * 86_400_000).toISOString(),
+              tokenPreview: client.tokenPreview,
+              tokenHash: client.tokenHash,
+              ownerKey: owner.rawToken,
+              questionDecisions: questions.map((q) => q.decision),
+              includeSketches: sketchIds.length > 0,
+              createdAt: new Date().toISOString(),
+              expiresAt,
               revokedAt: null,
               submittedAt: null,
             },
             ...p.clientLinks,
           ],
         }));
-        return rawToken;
+        return client.rawToken;
       },
 
-      deleteLink(linkId: string) {
+      /** False when the server could not be reached, so the link still works. */
+      async deleteLink(linkId: string): Promise<boolean> {
+        const project = workspace.getSnapshot().store.projects.find((p) => p.id === projectId);
+        const key = project?.clientLinks.find((l) => l.id === linkId)?.ownerKey;
+        try {
+          if (key) await linkApi.delete(key);
+        } catch {
+          return false;
+        }
         change(projectId, (p) => ({
           ...p,
           clientLinks: p.clientLinks.map((l) =>
             l.id === linkId ? { ...l, revokedAt: new Date().toISOString() } : l
           ),
         }));
-      },
-
-      submitClientAnswers(
-        linkId: string,
-        answers: ClientAnswer[],
-        traits: TraitMap,
-        options?: SaveClientOptions
-      ) {
-        return saveClientAnswers(projectId, linkId, answers, traits, options);
+        return true;
       },
 
       markTrait(sketchId: string, traitId: string, stance: Stance) {

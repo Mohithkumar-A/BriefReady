@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { BrandMark } from "@/components/BrandMark";
 import { ClientLinkPage } from "@/components/ClientLinkPage";
 
@@ -19,9 +18,7 @@ export default function Page() {
         BriefReady
       </header>
       <main className="mt-8">
-        <Suspense fallback={<p className="mx-auto max-w-[48rem] text-soft">Opening your questions…</p>}>
-          <ClientLinkPage />
-        </Suspense>
+        <ClientLinkPage />
       </main>
     </div>
   );
