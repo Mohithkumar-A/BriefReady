@@ -14,7 +14,6 @@
 !.env.example
 
 # Never commit (wins over the allowlist above)
-/docs/
 .env
 .env.*
 !.env.example
