@@ -220,6 +220,23 @@ export function ClientPortal({
   const card = cards[at];
   const last = cards.length - 1;
 
+  // Number keys 1-3 select a visual layout directly on the Visual style step
+  useEffect(() => {
+    if (card.kind !== "picture") return;
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const idx = Number(e.key) - 1;
+      if (e.key >= "1" && e.key <= String(LAYOUT_SKETCHES.length) && LAYOUT_SKETCHES[idx]) {
+        const chosen = LAYOUT_SKETCHES[idx];
+        setPickedSketchId((prev) => (prev === chosen.id ? null : chosen.id));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [card.kind]);
+
   function go(to: number) {
     setForward(to > at);
     setAt(to);
@@ -324,9 +341,21 @@ export function ClientPortal({
               next();
             }}
           >
-            <p className="text-xs font-medium text-accent">{card.question.title}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-accent">{card.question.title}</p>
+              {!fixing && (
+                <button
+                  type="button"
+                  onClick={skipRestAndRequestCall}
+                  className="br-press inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-soft hover:border-[var(--warn-border)] hover:text-accent"
+                >
+                  <Phone size={13} aria-hidden="true" />
+                  Skip rest &amp; request a call
+                </button>
+              )}
+            </div>
             <StepHeading>
-              <span className="mt-1 block">{card.question.question}</span>
+              <span className="mt-2 block">{card.question.question}</span>
             </StepHeading>
 
             <div className="mt-5">
@@ -339,7 +368,6 @@ export function ClientPortal({
 
             <NavButtons
               onBack={at > 0 && !fixing ? () => go(at - 1) : undefined}
-              onSkipCall={!fixing ? skipRestAndRequestCall : undefined}
               label={fixing ? "Save change" : hasAnswer ? "Next" : "Skip"}
               strong={hasAnswer || fixing}
             />
@@ -354,9 +382,21 @@ export function ClientPortal({
               next();
             }}
           >
-            <p className="text-xs font-medium text-accent">Visual style</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-accent">Visual style</p>
+              {!fixing && (
+                <button
+                  type="button"
+                  onClick={skipRestAndRequestCall}
+                  className="br-press inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-soft hover:border-[var(--warn-border)] hover:text-accent"
+                >
+                  <Phone size={13} aria-hidden="true" />
+                  Skip rest &amp; request a call
+                </button>
+              )}
+            </div>
             <StepHeading>
-              <span className="mt-1 block">Which layout feels closest?</span>
+              <span className="mt-2 block">Which layout feels closest?</span>
             </StepHeading>
             <p className="mt-2 text-soft">
               Tap one rough layout. These are simple wireframes, not a final design.
@@ -409,7 +449,6 @@ export function ClientPortal({
 
             <NavButtons
               onBack={at > 0 && !fixing ? () => go(at - 1) : undefined}
-              onSkipCall={!fixing ? skipRestAndRequestCall : undefined}
               label={fixing ? "Save change" : hasVisualPick ? "Review answers" : "Skip"}
               strong={hasVisualPick || fixing}
             />
@@ -644,6 +683,30 @@ function AgentOptionList({
 
   const otherIndex = options.length + 1;
 
+  // Number keys 1..N pick an option; N+1 opens "Other" and focuses the input
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) {
+        return;
+      }
+      const num = Number(e.key);
+      if (!Number.isInteger(num) || num < 1 || num > otherIndex) return;
+      if (num === otherIndex) {
+        setOtherOpen(true);
+        if (matchesOption) onChange("");
+        return;
+      }
+      const opt = options[num - 1];
+      if (!opt) return;
+      setOtherOpen(false);
+      onChange(value === opt.value ? "" : opt.value);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [matchesOption, onChange, options, otherIndex, value]);
+
   return (
     <div className="space-y-2">
       {options.map((opt, idx) => {
@@ -673,10 +736,10 @@ function AgentOptionList({
               {idx + 1}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="flex flex-wrap items-center gap-2">
-                <span className="text-[15px] font-medium text-text">{opt.label}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-[15px] leading-snug font-medium text-text">{opt.label}</span>
                 {opt.recommended && (
-                  <span className="rounded-full border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-medium text-accent">
+                  <span className="whitespace-nowrap rounded-full border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2 py-0.5 text-[10.5px] leading-tight font-medium text-accent">
                     Recommended
                   </span>
                 )}
@@ -771,6 +834,15 @@ function BudgetRangeInput({
     else onChange("");
   }
 
+  const minNum = Number(minVal.replace(/[^\d.]/g, ""));
+  const maxNum = Number(maxVal.replace(/[^\d.]/g, ""));
+  const reversed =
+    Boolean(minVal.trim()) &&
+    Boolean(maxVal.trim()) &&
+    !Number.isNaN(minNum) &&
+    !Number.isNaN(maxNum) &&
+    minNum > maxNum;
+
   return (
     <div className="rounded-xl border border-line bg-panel p-4">
       <p className="mb-3 text-xs text-dim">Enter a rough minimum and maximum.</p>
@@ -807,6 +879,11 @@ function BudgetRangeInput({
           </div>
         </label>
       </div>
+      {reversed && (
+        <p role="alert" className="mt-2.5 text-xs text-accent">
+          Minimum is higher than maximum — double-check the range.
+        </p>
+      )}
     </div>
   );
 }
@@ -905,47 +982,30 @@ function DeadlineDateInput({
 
 function NavButtons({
   onBack,
-  onSkipCall,
   label,
   strong,
 }: {
   onBack?: () => void;
-  onSkipCall?: () => void;
   label: string;
   strong: boolean;
 }) {
   return (
-    <div className="mt-7 space-y-3">
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-        {onBack ? (
-          <button type="button" onClick={onBack} className="btn btn-quiet sm:-ml-3">
-            <ArrowLeft size={18} aria-hidden="true" />
-            Back
-          </button>
-        ) : (
-          <span />
-        )}
-        <button
-          type="submit"
-          className={`btn min-h-13 ${strong ? "btn-main" : "btn-second"}`}
-        >
-          {label}
-          <ArrowRight size={20} aria-hidden="true" />
+    <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {onBack ? (
+        <button type="button" onClick={onBack} className="btn btn-quiet sm:-ml-3">
+          <ArrowLeft size={18} aria-hidden="true" />
+          Back
         </button>
-      </div>
-
-      {onSkipCall && (
-        <div className="flex justify-center pt-1 sm:justify-end">
-          <button
-            type="button"
-            onClick={onSkipCall}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-dim transition-colors hover:text-accent"
-          >
-            <Phone size={13} aria-hidden="true" />
-            Skip rest &amp; request a call
-          </button>
-        </div>
+      ) : (
+        <span />
       )}
+      <button
+        type="submit"
+        className={`btn min-h-13 ${strong ? "btn-main" : "btn-second"}`}
+      >
+        {label}
+        <ArrowRight size={20} aria-hidden="true" />
+      </button>
     </div>
   );
 }

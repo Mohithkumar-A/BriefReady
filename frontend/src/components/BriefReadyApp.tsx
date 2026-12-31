@@ -220,7 +220,7 @@ export function BriefReadyApp() {
       <div
         role="status"
         data-open={toastOpen}
-        className="toast br-no-print fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg bg-paper px-4 py-2.5 font-medium text-ink shadow-xl"
+        className="toast br-no-print fixed bottom-4 left-4 right-4 z-50 flex items-center gap-3 rounded-lg bg-paper px-4 py-2.5 font-medium text-ink shadow-xl sm:bottom-5 sm:left-auto sm:right-5 sm:w-max sm:max-w-[min(26rem,calc(100vw-2.5rem))]"
       >
         <span className="min-w-0 break-words">{toast?.text}</span>
         {toast?.undo && toastOpen && (

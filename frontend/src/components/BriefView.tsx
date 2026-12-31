@@ -570,7 +570,7 @@ export function BriefView({
                 className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--accent-light)]"
               >
                 <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
-                Ask Client ({askQuestionCount})
+                Ask Client ({askQuestionCount} open)
               </button>
             )}
 
@@ -631,6 +631,11 @@ export function BriefView({
               </span>
               <span
                 className="inline-flex items-center gap-1.5 font-medium"
+                title={
+                  derived.readyToQuote
+                    ? "All high-priority details and conflicts are settled"
+                    : "High-priority details and conflicts to settle before quoting"
+                }
                 style={{
                   color: derived.readyToQuote ? "var(--doc-ok)" : "var(--doc-warn)",
                 }}

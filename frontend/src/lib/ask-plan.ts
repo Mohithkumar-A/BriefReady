@@ -35,7 +35,7 @@ const QUICK_DECISION_HINTS: Record<string, string> = {
   approver: "Short name",
   budget: "Range",
   deadline: "Date",
-  content_owner: "Who & when",
+  content_owner: "Pick one",
   deliverable: "Short choice",
 };
 

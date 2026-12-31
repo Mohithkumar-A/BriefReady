@@ -677,13 +677,13 @@ h4 {
 
 .toast[data-open="false"] {
   opacity: 0;
-  transform: translate(-50%, 10px);
+  transform: translateY(10px);
   visibility: hidden;
 }
 
 .toast[data-open="true"] {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translateY(0);
 }
 
 

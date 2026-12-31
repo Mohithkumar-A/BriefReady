@@ -64,7 +64,7 @@ export const FIXED_DECISIONS: DecisionDefinition[] = [
     id: "content_owner",
     title: "Who supplies content",
     priority: "high",
-    question: "Who will provide the text and images, and by when?",
+    question: "Who will provide the text and images?",
     briefFallback: "To be confirmed",
     ask: "Who supplies the text and photos?",
     why: "Late text and photos are a common cause of delay.",
