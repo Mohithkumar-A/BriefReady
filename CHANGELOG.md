@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.2 (2027-01-01)
+
+Fixes from testing on a real Android phone.
+
+- **AI reading is checked harder.** A price is never taken for what is being made, words written to steer the AI are thrown away, and a product, date, budget, style or booking choice is only settled when the words really hold one.
+- **Timing clash:** real dates are compared, so a launch on 20 January with photos next month is pointed out. "The photographer comes next month" is no longer read as the deadline.
+- **Check:** Back returns to the point that was just skipped, and the next point moves clear of the Undo message.
+- **Phones:** every button is tall enough for a finger.
+
 ## 2.2.1 (2027-01-01)
 
 A full pass of bug finding and fixing.

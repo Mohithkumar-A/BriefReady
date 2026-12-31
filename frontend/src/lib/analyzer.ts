@@ -169,6 +169,23 @@ export function isPriceNotBudget(line: string, start: number, end: number): bool
   return PRICE_CONTEXT.test(around) && !WORK_CONTEXT.test(around);
 }
 
+const MATERIAL = /\b(?:photographers?|photo\s?shoot|photos?|pictures?|images?|text|content)\b/i;
+const ARRIVES =
+  /\b(?:photographers?|photo\s?shoot|com(?:e|es|ing)|arriv\w+|send(?:ing)?|sent|share|waiting|get|got|ready|available|aayeg[ai]|aayenge|bhej\w*|milenge|varum|anupp\w*)\b/i;
+const ABOUT_THE_WORK = /\b(?:need|want|launch\w*|live|web\s?site|site|app|deadline|finish\w*|deliver\w*)\b/i;
+
+/**
+ * "The photographer comes next month" dates the photos, not the work. Returns
+ * the words that say so, from the material to the date.
+ */
+export function materialDate(line: string, start: number, end: number): { start: number; end: number } | null {
+  const around = clauseText(line, start, end);
+  const material = MATERIAL.exec(around);
+  if (!material || !ARRIVES.test(around) || ABOUT_THE_WORK.test(around)) return null;
+  const at = line.indexOf(around) + material.index;
+  return { start: Math.min(at, start), end: Math.max(at + material[0].length, end) };
+}
+
 /** A finding plus where it starts, so repeated phrases stay apart. */
 export type LocatedFinding = FindingInput & { start: number };
 
@@ -226,6 +243,13 @@ export function extractFindingsLocally(rawText: string): LocatedFinding[] {
 
     // "Photos by 5 Jan" says when content arrives. It is not a second deadline.
     const content = onLine.filter((r) => r.decision === "content_owner");
+    for (const r of onLine) {
+      if (r.decision !== "deadline" || content.some((c) => r.start >= c.start && r.end <= c.end)) continue;
+      const about = materialDate(line, r.start, r.end);
+      if (!about) continue;
+      const quote = lineText.slice(about.start, about.end);
+      Object.assign(r, { ...about, quote, label: quote, decision: "content_owner", reading: "vague" });
+    }
     // "Gallery" in a list of pages is a page, not a feature.
     const lists = onLine.filter((r) => r.decision === "pages" && r.quote.includes(","));
     results.push(

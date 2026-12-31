@@ -23,7 +23,7 @@ import {
   StoredFinding,
 } from "./schema";
 import { getSketchTraitMeta } from "./sketches";
-import { distinctPhrases, joinPhrases, normalizeForMatch } from "./text";
+import { daySpan, distinctPhrases, joinPhrases, normalizeForMatch } from "./text";
 
 interface DecisionMeta {
   id: string;
@@ -48,6 +48,13 @@ function areDatesSemanticallyColliding(
   const earlyRe = /\b(next week|this week|tomorrow|today|asap|quickly|friday)\b/;
   const lateRe = /\b(next month|end of (?:the )?(?:next )?month|month[\s-]end)\b/;
   return (earlyRe.test(la) && lateRe.test(lb)) || (lateRe.test(la) && earlyRe.test(lb));
+}
+
+/** The photos or text can only arrive after the work is due. */
+function contentComesTooLate(deadline: StoredFinding, content: StoredFinding): boolean {
+  const due = daySpan(deadline.quote, deadline.createdAt);
+  const arrives = daySpan(content.quote, content.createdAt);
+  return Boolean(due && arrives && arrives[0].getTime() > due[1].getTime());
 }
 
 type ResolveChoice = Extract<Choice, { type: "resolve_conflict" }>;
@@ -422,7 +429,7 @@ export function deriveProject(project: Project): DerivedProject {
     );
     for (const d of dFindings) {
       for (const c of cFindings) {
-        if (!areDatesSemanticallyColliding(d.finding, c.finding)) continue;
+        if (!areDatesSemanticallyColliding(d.finding, c.finding) && !contentComesTooLate(d.finding, c.finding)) continue;
         // An answer about either topic, given afterwards, settles the clash.
         const answered = [deadlineAnswer, contentAnswer].some(
           (x) =>

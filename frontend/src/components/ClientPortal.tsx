@@ -324,7 +324,7 @@ export function ClientPortal({
                 <button
                   type="button"
                   onClick={skipRestAndRequestCall}
-                  className="br-press inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-soft hover:border-[var(--warn-border)] hover:text-accent"
+                  className="br-press inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-soft max-sm:min-h-11 hover:border-[var(--warn-border)] hover:text-accent"
                 >
                   <Phone size={13} aria-hidden="true" />
                   Skip rest &amp; request a call
@@ -376,7 +376,7 @@ export function ClientPortal({
                 <button
                   type="button"
                   onClick={skipRestAndRequestCall}
-                  className="br-press inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-soft hover:border-[var(--warn-border)] hover:text-accent"
+                  className="br-press inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-soft max-sm:min-h-11 hover:border-[var(--warn-border)] hover:text-accent"
                 >
                   <Phone size={13} aria-hidden="true" />
                   Skip rest &amp; request a call

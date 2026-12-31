@@ -76,6 +76,35 @@ export function parseCalendarDate(quote: string): string | null {
   return null;
 }
 
+/**
+ * The first and last day a phrase can mean, counted from the day it was
+ * written: "next month" on 1 January is 1 to 28 February. Null when unknown.
+ */
+export function daySpan(quote: string, writtenAt: string): [Date, Date] | null {
+  const q = normalizeForMatch(quote).toLowerCase();
+  const said = new Date(writtenAt);
+  if (Number.isNaN(said.getTime())) return null;
+  const today = new Date(said.getFullYear(), said.getMonth(), said.getDate());
+  const [y, m, d] = [today.getFullYear(), today.getMonth(), today.getDate()];
+  const plus = (days: number) => new Date(y, m, d + days);
+  const date = parseCalendarDate(q);
+  if (date) {
+    const [month, day] = date.split("-").map(Number);
+    let on = new Date(y, month - 1, day);
+    // "5 January" written in December is the coming one.
+    if (on.getTime() < plus(-60).getTime()) on = new Date(y + 1, month - 1, day);
+    return [on, on];
+  }
+  if (/\btoday\b/.test(q)) return [today, today];
+  if (/\btomorrow\b/.test(q)) return [plus(1), plus(1)];
+  if (/\bend of (?:the )?next month\b/.test(q)) return [new Date(y, m + 1, 24), new Date(y, m + 2, 0)];
+  if (/\bnext month\b/.test(q)) return [new Date(y, m + 1, 1), new Date(y, m + 2, 0)];
+  if (/\b(?:end of (?:the |this )?month|month[\s-]end)\b/.test(q)) return [today, new Date(y, m + 1, 0)];
+  if (/\bnext week\b/.test(q)) return [plus(1), plus(13)];
+  if (/\bthis week\b/.test(q)) return [today, plus(6)];
+  return null;
+}
+
 /** Joins ["a", "b", "c"] as "a, b and c" without repeating contained phrases. */
 export function joinPhrases(items: string[]): string {
   const kept = distinctPhrases(items);

@@ -62,6 +62,8 @@ export function CheckScreen({
   const [stop, setStop] = useState<Stop | null>(() => (order.some(toDo) ? null : "end"));
   const [listOpen, setListOpen] = useState(startInList);
   const started = useRef(false);
+  /** The point that was skipped or answered just before this one. */
+  const [cameFrom, setCameFrom] = useState<string | null>(null);
   /** Where the page stood when the list was opened over it. */
   const place = useRef<number | null>(null);
   const flight = useRef<{ from: DOMRect; text: string; to: string } | null>(null);
@@ -80,11 +82,13 @@ export function CheckScreen({
   ).length;
 
   function openRow(id: string) {
+    setCameFrom(null);
     setStop(null);
     setActive(id);
   }
 
   function goOn(from: DecisionView) {
+    setCameFrom(from.id);
     const at = order.indexOf(from);
     const next = order.slice(at + 1).find(toDo);
     if (next && !(must.includes(from) && rest.includes(next))) {
@@ -96,7 +100,11 @@ export function CheckScreen({
   }
 
   function goBack(from: DecisionView) {
-    const before = order[order.indexOf(from) - 1];
+    // Back undoes the last step, even when settled points lie in between.
+    const last = order.findIndex((d) => d.id === cameFrom);
+    const at = order.indexOf(from);
+    setCameFrom(null);
+    const before = order[last >= 0 && last < at ? last : at - 1];
     if (before) openRow(before.id);
   }
 
@@ -147,11 +155,13 @@ export function CheckScreen({
     const target = active
       ? document.getElementById(`row-${active}`)
       : document.getElementById("what-next");
-    target?.scrollIntoView({
-      block: "nearest",
-      behavior: wantsLessMotion() ? "auto" : "smooth",
-    });
+    const show = () =>
+      target?.scrollIntoView({ block: "nearest", behavior: wantsLessMotion() ? "auto" : "smooth" });
+    show();
     target?.querySelector<HTMLElement>("[tabindex='-1']")?.focus({ preventScroll: true });
+    // Once more when the point has unfolded and a phone's keyboard has closed.
+    const settled = setTimeout(show, 480);
+    return () => clearTimeout(settled);
   }, [active, stop]);
 
   const rows = (list: DecisionView[]) => (
@@ -162,7 +172,7 @@ export function CheckScreen({
             key={d.id}
             id={`row-${d.id}`}
             ref={activeRowRef}
-            className="scroll-mt-64 scroll-mb-24 lg:scroll-mt-20"
+            className="scroll-mt-64 scroll-mb-28 lg:scroll-mt-20"
           >
             <OpenBlank
               d={d}

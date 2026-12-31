@@ -615,7 +615,7 @@ export function BriefView({
               type="button"
               onClick={() => setSurface((s) => (s === "paper" ? "dark" : "paper"))}
               aria-label={`Switch to ${surface === "paper" ? "dark" : "paper"} page`}
-              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-sec)]"
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-sec)] max-sm:min-w-11 max-sm:justify-center"
             >
               {surface === "paper" ? (
                 <>
@@ -648,7 +648,7 @@ export function BriefView({
               type="button"
               onClick={onExportJson}
               aria-label="Export"
-              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13px] font-medium text-[var(--text-sec)]"
+              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13px] font-medium text-[var(--text-sec)] max-sm:min-w-11 max-sm:justify-center"
             >
               <Download className="h-4 w-4" strokeWidth={1.75} />
               <span className="hidden sm:inline">Export</span>

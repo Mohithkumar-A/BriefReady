@@ -999,6 +999,15 @@ dialog.overlay[open]::backdrop {
   display: none;
 }
 
+/* On a phone every button is tall enough for a finger. */
+@layer components {
+  @media (max-width: 639px) {
+    button.br-press {
+      min-height: 2.75rem;
+    }
+  }
+}
+
 /* High-contrast print styling for 1-page Call Sheet and Brief */
 @media (prefers-reduced-motion: reduce) {
   *,

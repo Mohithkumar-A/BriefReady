@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { extractFindingsLocally, isPriceNotBudget } from "./analyzer";
-import { detectSensitiveData, ingestFindingInputs, splitLines } from "./rules";
+import { extractFindingsLocally, isPriceNotBudget, materialDate } from "./analyzer";
+import { checkedReading, detectSensitiveData, ingestFindingInputs, splitLines } from "./rules";
 import { FindingInput, Message } from "./schema";
 import {
   AnswerLinkReply,
@@ -71,11 +71,15 @@ export function compareReadings(text: string, basic: Found[], ai: Found[]): Seco
   });
   const added: Found[] = [];
   const doubted = new Set<Found>();
-  for (const f of ai) {
+  for (const said of ai) {
+    const reading = checkedReading(said.decision, said.quote, said.reading);
+    if (!reading) continue;
+    const f = { ...said, reading };
     const at = place(f);
     if (!at) continue;
     const line = splitLines(text)[at.line - 1];
     if (at.decision === "budget" && isPriceNotBudget(line, at.startOffset, at.endOffset)) continue;
+    if (at.decision === "deadline" && materialDate(line, at.startOffset, at.endOffset)) continue;
     const same = known.filter(
       (k) =>
         k.at.line === at.line &&

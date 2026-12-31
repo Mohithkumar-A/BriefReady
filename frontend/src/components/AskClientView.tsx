@@ -1010,7 +1010,7 @@ export function AskClientView({
                         <button
                           type="button"
                           onClick={() => sendDirectToCall(decision.id, titleOf(item))}
-                          className="br-press br-btn-ghost mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-dim)]"
+                          className="br-press br-btn-ghost mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 max-sm:-my-2 max-sm:min-h-11 max-sm:px-3 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-dim)]"
                         >
                           <Phone className="h-3 w-3" strokeWidth={1.75} />
                           <span className="hidden sm:inline">Send to call</span>
@@ -1070,7 +1070,7 @@ export function AskClientView({
                         plan.visualDecision!.title
                       )
                     }
-                    className="br-press br-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-soft)]"
+                    className="br-press br-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 max-sm:-my-2 max-sm:min-h-11 max-sm:px-3 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-soft)]"
                   >
                     <Phone className="h-3 w-3" strokeWidth={1.75} />
                     <span className="hidden sm:inline">Send to call</span>

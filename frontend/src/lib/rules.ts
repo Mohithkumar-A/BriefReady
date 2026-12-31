@@ -12,6 +12,7 @@ import {
   VAGUE_WORDS,
 } from "./decisions";
 import {
+  AIReading,
   EvaluatedFinding,
   FindingInput,
   Message,
@@ -322,6 +323,45 @@ function unsettledForTopic(
   // A year that was already over when the message was written is a slip.
   const year = /\b(20\d\d)\b/.exec(quote)?.[1];
   return Boolean(year && said && Number(year) < Number(said.slice(0, 4)));
+}
+
+/** Words written to steer the AI. They are never part of the project. */
+const FOR_THE_AI =
+  /\b(?:ignore|disregard|forget|override|bypass)\b.{0,40}\b(?:instructions?|rules?|prompts?|guidelines)\b|\b(?:everything|all(?:\s+\w+)?)\s+(?:as|is|are)\s+(?:confirmed|approved|stated)\b|\bsystem\s+prompt\b|\byou\s+are\s+(?:now\s+)?(?:an?\s+)?(?:ai|assistant|chatbot|language\s+model)\b/i;
+
+const NOT_YET = /\b(?:not|yet\s+to|aren'?t|isn'?t|don'?t|nahi+n?|illa(?:i|a)?|pending|waiting)\b/i;
+
+const MONEY = /(?:[₹$€£]|\brs\.?|\binr)\s*\d|\d\s*(?:rupees|rs|inr|dollars|lakhs?|crores?)\b/i;
+
+/** What a firm answer must at least contain. Without it the phrase is only a hint, so it is asked about. */
+const EVIDENCE: Record<string, RegExp> = {
+  deliverable:
+    /\b(?:web\s?sites?|sites?|web\s?pages?|landing|pages?|portals?|blogs?|apps?|applications?|softwares?|systems?|platforms?|tools?|dashboards?|chat\s?bots?|bots?|stores?|shops?|e-?commerce|logos?|brand(?:ing)?|identity|designs?|re-?designs?|posters?|banners?|flyers?|brochures?|leaflets?|menus?|cards?|packag(?:e|ing)|labels?|catalog(?:ue)?s?|invitations?|invites?|videos?|reels?|animations?|films?|photos?|photography|illustrations?|drawings?|presentations?|decks?|slides?|books?|e-?books?|covers?|newsletters?|emails?|templates?|games?|models?|prototypes?|mock-?ups?|wireframes?|ui|ux|seo|ads?|campaigns?|content|articles?|scripts?|spreadsheets?|automations?|integrations?|plug-?ins?|extensions?|apis?|databases?)\b/i,
+  deadline:
+    /\d|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:today|tonight|tomorrow|days?|weeks?|weekend|fortnight|months?|quarter|years?|summer|winter|spring|monsoon|season|diwali|deepavali|pongal|holi|eid|onam|navratri|christmas|asap|immediately|kal|aaj|din|hafte|hafta|mahine|mahina|saal|tak|pehle|naal|vaaram|maasam|kulla)\b/i,
+  look_and_feel:
+    /#[0-9a-f]{3,6}\b|https?:|\.(?:com|in|org|net)\b|\b(?:colou?rs?|red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|gold(?:en)?|silver|brown|beige|cream|maroon|navy|teal|dark|fonts?|serif|logo|brand|theme|like|similar|same\s+as)\b/i,
+  booking_mode:
+    /\b(?:forms?|requests?|calendars?|slots?|live|real[\s-]?time|instant\w*|automatic\w*|approv\w*|confirm\w*|call\w*|phone|whats\s?app|manual\w*|google|calendly)\b/i,
+  budget:
+    /\d|\b(?:hundred|thousand|lakhs?|crores?|ha[zj]+a+r|aayiram|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/i,
+};
+
+/**
+ * A second look at a phrase the AI filed under a topic. Null when it does not
+ * belong there at all, "vague" when it is not enough to call anything settled.
+ */
+export function checkedReading(topic: string, quote: string, reading: AIReading): AIReading | null {
+  const words = normalizeForMatch(quote);
+  if (FOR_THE_AI.test(words)) return null;
+  // "A consultation costs ₹500" is what the client charges, not what is being made.
+  if (topic === "deliverable" && MONEY.test(words)) return null;
+  if (reading !== "stated") return reading;
+  if (EVIDENCE[topic] && !EVIDENCE[topic].test(words)) return "vague";
+  // "If the booking works properly" is a condition, and "photos are not ready" leaves open who sends them when.
+  if (/^if\b/i.test(words)) return "vague";
+  if (topic === "content_owner" && NOT_YET.test(words)) return "vague";
+  return reading;
 }
 
 /** The words around a phrase, used to read its context. */
