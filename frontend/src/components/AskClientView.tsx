@@ -251,6 +251,17 @@ export function AskClientView({
 
   const topRef = useRef<HTMLDivElement>(null);
   const linkBoxRef = useRef<HTMLDivElement>(null);
+  const prevSubmittedRef = useRef(plan.hasSubmittedLink);
+
+  // If the client answers the link while this screen is open on Stage 1, show Quick check
+  React.useEffect(() => {
+    if (!prevSubmittedRef.current && plan.hasSubmittedLink && stage === "send") {
+      setStageDir("forward");
+      setStage("reply");
+      topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    prevSubmittedRef.current = plan.hasSubmittedLink;
+  }, [plan.hasSubmittedLink, stage]);
 
   const STAGE_ORDER: Record<Stage, number> = { send: 0, reply: 1, call: 2 };
   function goStage(next: Stage) {
@@ -630,7 +641,7 @@ export function AskClientView({
                   {asyncRoundDone || (hasSentFirstAsk && stage !== "send") ? "1 · Sent" : "1 · Ask"}
                 </span>
                 <span className="hidden sm:inline">
-                  {asyncRoundDone || (hasSentFirstAsk && stage !== "send") ? "1 · Sent" : "1 · Quick ask"}
+                  {asyncRoundDone || (hasSentFirstAsk && stage !== "send") ? "1 · Sent" : "1 · Send questions"}
                 </span>
               </span>
               {(asyncRoundDone || (hasSentFirstAsk && stage !== "send")) && (
@@ -643,7 +654,7 @@ export function AskClientView({
             </span>
             <span className="mt-0.5 truncate text-[12.5px] font-medium text-[var(--text)]">
               {asyncRoundDone
-                ? "Round done"
+                ? "Answers received"
                 : canDoQuickStage
                   ? asyncQuickItems.length > 0
                     ? `${asyncQuickItems.length} Qs${hasVisualForAsync ? " + visual" : ""}`
@@ -751,19 +762,33 @@ export function AskClientView({
               <p className="text-[15px] font-medium text-[var(--text)]">
                 {allSettled
                   ? "Every detail is already confirmed"
-                  : "No easy questions left to message"}
+                  : plan.hasSubmittedLink || replySnapshot
+                    ? "Client reply received"
+                    : "No easy questions left to message"}
               </p>
               <p className="mt-1 text-[13.5px] text-[var(--text-sec)]">
                 {allSettled
                   ? "Go straight to your brief."
-                  : `${stage3Count} remaining ${stage3Count === 1 ? "item belongs" : "items belong"} on the call sheet.`}
+                  : plan.hasSubmittedLink || replySnapshot
+                    ? "Review their answers in Quick check before opening the call sheet."
+                    : `${stage3Count} remaining ${stage3Count === 1 ? "item belongs" : "items belong"} on the call sheet.`}
               </p>
               <button
                 type="button"
-                onClick={() => (allSettled ? onGoToBrief() : goStage("call"))}
+                onClick={() =>
+                  allSettled
+                    ? onGoToBrief()
+                    : plan.hasSubmittedLink || replySnapshot
+                      ? goStage("reply")
+                      : goStage("call")
+                }
                 className="br-press br-btn-primary mt-4 inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a]"
               >
-                {allSettled ? "Open final brief" : "Open call sheet"}
+                {allSettled
+                  ? "Open final brief"
+                  : plan.hasSubmittedLink || replySnapshot
+                    ? "Open quick check"
+                    : "Open call sheet"}
                 <ArrowRight className="h-4 w-4" strokeWidth={2} />
               </button>
             </section>
@@ -1085,7 +1110,7 @@ export function AskClientView({
               className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-              Back to check
+              Back to review
             </button>
 
             <button
@@ -1105,65 +1130,11 @@ export function AskClientView({
       )}
 
       {/* ================================================================
-          STAGE 2 — Paste reply & quick-check ONLY what changed (paper card)
+          STAGE 2 — Quick check first when answered, followed by Paste reply
           ================================================================ */}
       {stage === "reply" && (
         <div key="stage-reply" className={`${stageClass} br-no-print space-y-4`}>
-          {/* Reply input — hidden once a WhatsApp reply is already checked so the loop runs once */}
-          {!replySnapshot && (
-            <section className="rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5 sm:p-6">
-              <h2 className="text-[16px] font-semibold text-[var(--text)]">
-                Paste their reply
-              </h2>
-              <p className="mt-1 text-[13px] text-[var(--text-sec)]">
-                We&rsquo;ll pull out only what they answered — nothing already settled shows up again.
-              </p>
-
-              <form onSubmit={handleCheckReply} className="mt-4">
-                <textarea
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  rows={4}
-                  aria-label="Client reply"
-                  name="reply"
-                  maxLength={8000}
-                  placeholder="Paste their WhatsApp reply or email here…"
-                  className="w-full resize-none rounded-[9px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3.5 py-3 text-[14px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
-                />
-
-                {replyWarnings.length > 0 && (
-                  <p
-                    role="alert"
-                    className="mt-2 flex items-center gap-1.5 text-xs"
-                    style={{ color: "var(--warn)" }}
-                  >
-                    <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    {replyWarnings.join(" · ")} — remove before checking.
-                  </p>
-                )}
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => goStage("call")}
-                    className="br-press text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
-                  >
-                    Skip to call sheet →
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!replyText.trim()}
-                    className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-40"
-                  >
-                    Check reply
-                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
-
-          {/* Compact paper quick-check — ONLY items touched by the reply/link */}
+          {/* Compact paper quick-check — shown FIRST when the client has answered */}
           {(replySnapshot || answeredLinks.length > 0) && touchedDecisions.length > 0 && (
             <section className="on-paper br-view-enter rounded-[14px] bg-paper p-5 text-ink sm:p-6">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ink-line pb-3">
@@ -1336,6 +1307,60 @@ export function AskClientView({
             </section>
           )}
 
+          {/* Reply input — follows Quick check when client answered, hidden once a WhatsApp reply is checked */}
+          {!replySnapshot && (
+            <section className="rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5 sm:p-6">
+              <h2 className="text-[16px] font-semibold text-[var(--text)]">
+                Paste their reply
+              </h2>
+              <p className="mt-1 text-[13px] text-[var(--text-sec)]">
+                We&rsquo;ll pull out only what they answered — nothing already settled shows up again.
+              </p>
+
+              <form onSubmit={handleCheckReply} className="mt-4">
+                <textarea
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  rows={4}
+                  aria-label="Client reply"
+                  name="reply"
+                  maxLength={8000}
+                  placeholder="Paste their WhatsApp reply or email here…"
+                  className="w-full resize-none rounded-[9px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3.5 py-3 text-[14px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
+                />
+
+                {replyWarnings.length > 0 && (
+                  <p
+                    role="alert"
+                    className="mt-2 flex items-center gap-1.5 text-xs"
+                    style={{ color: "var(--warn)" }}
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    {replyWarnings.join(" · ")} — remove before checking.
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => goStage("call")}
+                    className="br-press text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
+                  >
+                    Skip to call sheet →
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!replyText.trim()}
+                    className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-40"
+                  >
+                    Check reply
+                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
           {!asyncRoundDone && (
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <button
@@ -1344,7 +1369,7 @@ export function AskClientView({
                 className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
               >
                 <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-                Back to quick ask
+                Back to send questions
               </button>
             </div>
           )}
@@ -1612,7 +1637,7 @@ export function AskClientView({
                                 onClick={() => restoreToQuickAsk(decision.id)}
                                 className="br-no-print br-press text-[11.5px] font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
                               >
-                                Move to ask
+                                Move to message list
                               </button>
                             )}
                           </div>
@@ -1696,7 +1721,7 @@ export function AskClientView({
               className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-              {asyncRoundDone ? "Back to reply check" : "Back to check"}
+              {asyncRoundDone ? "Back to review reply" : "Back to review"}
             </button>
 
             <button

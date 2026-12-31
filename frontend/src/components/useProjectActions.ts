@@ -120,6 +120,19 @@ export function useProjectActions(projectId: string) {
         choose(projectId, { type: "ask_client", decision, include });
       },
 
+      askAllClient(decisions: string[]) {
+        const unique = Array.from(new Set(decisions));
+        if (unique.length === 0) return;
+        choose(
+          projectId,
+          ...unique.map((decision): NewChoice => ({
+            type: "ask_client",
+            decision,
+            include: true,
+          }))
+        );
+      },
+
       routeToCall(decision: string, direct: boolean) {
         choose(projectId, { type: "route_to_call", decision, direct });
       },

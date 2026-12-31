@@ -570,7 +570,7 @@ export function BriefView({
                 className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--accent-light)]"
               >
                 <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
-                Ask Client ({askQuestionCount} open)
+                Ask the client ({askQuestionCount} open)
               </button>
             )}
 
@@ -1080,7 +1080,7 @@ export function BriefView({
             className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
           >
             <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-            Back to Ask client
+            Back to client questions
           </button>
 
           <div className="flex flex-wrap items-center gap-2.5">

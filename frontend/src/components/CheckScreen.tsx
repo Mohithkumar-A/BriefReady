@@ -223,6 +223,25 @@ export function CheckScreen({
             Click any underlined phrase to jump to that point.
           </p>
           <Words project={project} derived={derived} lit={lit} onPick={openRow} />
+          {blanks > 0 && (
+            <div className="mt-7 border-t border-line pt-5">
+              <button
+                type="button"
+                onClick={() => {
+                  const pending = order.filter((d) => isOpen(d) && !d.queuedForClient);
+                  if (pending.length > 0) {
+                    actions.askAllClient(pending.map((d) => d.id));
+                    say(`Added ${count(pending.length, "question")} for your client`);
+                  }
+                  onAsk();
+                }}
+                className="btn btn-second min-h-11 w-full justify-center gap-2 px-4 text-sm whitespace-nowrap"
+              >
+                <MessageCircleQuestionMark size={16} aria-hidden="true" />
+                Ask queries to client
+              </button>
+            </div>
+          )}
         </div>
       </aside>
       <PhoneWords project={project} derived={derived} lit={lit} hasPoint={current !== null} onPick={openRow} />
