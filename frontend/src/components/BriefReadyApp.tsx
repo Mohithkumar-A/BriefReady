@@ -6,6 +6,7 @@ import { buildProject } from "@/lib/project";
 import { DerivedProject, Project, WorkspaceStoreSchema } from "@/lib/schema";
 import { downloadTextFile, mergeImported } from "@/lib/storage";
 import { workspace } from "@/lib/workspace";
+import { clearTabData } from "@/lib/drafts";
 import { AppHeader, Step } from "./AppHeader";
 import { AskClientView } from "./AskClientView";
 import { BriefView } from "./BriefView";
@@ -138,13 +139,15 @@ export function BriefReadyApp() {
       projects: s.projects.filter((p) => p.id !== id),
     }));
     if (wasActive) goTo("start");
-    say(`“${gone.title}” deleted`, () =>
+    const restoreTabData = clearTabData(id);
+    say(`“${gone.title}” deleted`, () => {
+      restoreTabData();
       workspace.update((s) => {
         const projects = [...s.projects];
         projects.splice(index, 0, gone);
         return { ...s, projects };
-      })
-    );
+      });
+    });
   }
 
   return (
@@ -328,6 +331,7 @@ function StepPage({
         onCreateLink={actions.createLink}
         onRevokeLink={actions.deleteLink}
         onRouteToCall={actions.routeToCall}
+        onMoveToCall={actions.moveToCall}
         onToast={say}
       />
     );

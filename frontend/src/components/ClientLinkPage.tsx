@@ -8,12 +8,13 @@ import { ClientLink, Project } from "@/lib/schema";
 import { hashToken } from "@/lib/storage";
 import { workspace } from "@/lib/workspace";
 import { ClientPortal, clientQuestions } from "./ClientPortal";
-import { saveClientAnswers } from "./useProjectActions";
+import { linkState, saveClientAnswers } from "./useProjectActions";
 import { CopyButton, StepHeading } from "./ui";
 
 type State =
   | { status: "loading" }
   | { status: "closed" }
+  | { status: "answered" }
   | { status: "done"; callRequested?: boolean }
   | { status: "failed"; answers: string }
   | { status: "ready"; project: Project; link: ClientLink };
@@ -21,10 +22,10 @@ type State =
 async function findLink(token: string): Promise<State> {
   const hash = await hashToken(token);
   for (const project of workspace.getSnapshot().store.projects) {
-    const link = project.clientLinks.find((l) => !l.revokedAt && l.tokenHash === hash);
+    const link = project.clientLinks.find((l) => l.tokenHash === hash);
     if (!link) continue;
-    if (new Date(link.expiresAt).getTime() < Date.now()) break;
-    return { status: "ready", project, link };
+    const state = linkState(link);
+    return state === "open" ? { status: "ready", project, link } : { status: state };
   }
   return { status: "closed" };
 }
@@ -53,6 +54,14 @@ export function ClientLinkPage() {
     return (
       <Notice title="This link does not work any more">
         It may have expired or been withdrawn. Please ask the person who sent it for a new one.
+      </Notice>
+    );
+  }
+
+  if (state.status === "answered") {
+    return (
+      <Notice title="Your answers were already sent" done>
+        To change something, message the person who sent you this link.
       </Notice>
     );
   }
@@ -88,11 +97,16 @@ export function ClientLinkPage() {
   const { project, link } = state;
   return (
     <ClientPortal
+      linkId={link.id}
       projectTitle={project.title}
       questions={clientQuestions(deriveProject(project), link.questionDecisions)}
       includeSketches={link.includeSketches}
       onSubmit={(answers, traits, options) => {
-        saveClientAnswers(project.id, link.id, answers, traits, options);
+        const found = saveClientAnswers(project.id, link.id, answers, traits, options);
+        if (found !== "open") {
+          setState({ status: found });
+          return;
+        }
         setState(
           workspace.getSnapshot().saveFailed
             ? { status: "failed", answers: answers.map((a) => a.text).join("\n") }

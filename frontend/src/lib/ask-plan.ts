@@ -55,8 +55,11 @@ export function formatDecisionQuestion(d: DecisionView, derived: DerivedProject)
  *    still open after a client reply was checked
  */
 export function buildEscalationPlan(project: Project, derived: DerivedProject): EscalationPlan {
-  const hasFollowUpReply = project.messages.length > 1;
-  const answeredLinks = project.clientLinks.filter((l) => !l.revokedAt && l.submittedAt);
+  // "Ok, thanks" is a reply but not an answer, so it must not end the round.
+  const withFindings = new Set(project.findings.map((f) => f.messageId));
+  const hasFollowUpReply = project.messages.slice(1).some((m) => withFindings.has(m.id));
+  // Deleting an answered link removes the link, not the answers it brought.
+  const answeredLinks = project.clientLinks.filter((l) => l.submittedAt);
   const conflictItems = derived.openConflicts;
   const conflictIds = new Set(conflictItems.map((c) => c.decision));
   const isOpen = (d: DecisionView) =>

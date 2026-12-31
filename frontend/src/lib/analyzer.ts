@@ -102,6 +102,18 @@ const EXTRACTION_PATTERNS: PatternSpec[] = [
     regex:
       /(?:\b(?:around|roughly|approx\.?|approximately|about|under|up\s+to|max(?:imum)?)\s+)?(?:(?:\b(?:rs\.?|inr|usd|eur)\s*|[₹$€£]\s*)\d[\d,]*(?:\.\d+)?(?:\s*(?:k|l|lakhs?|lacs?|cr|crore|thousand)\b)?(?:\s*(?:to|–|-)\s*(?:\b(?:rs\.?|inr|usd|eur)\s*|[₹$€£]\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:k|l|lakhs?|lacs?|cr|thousand)\b)?)?|\b\d[\d,]*(?:\.\d+)?(?:\s*k)?\s*(?:to|–|-)\s*\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|lacs?|thousand)\b|\b\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|lacs?|thousand)\b)(?!\s*(?:visitors?|users?|followers?|views?|customers?|products?|orders?|items?|subscribers?|words?|people|students?|patients?|rows?|records?))/gi,
   },
+  {
+    // "60000 rupees": the currency comes after the number.
+    decision: "budget",
+    regex:
+      /\b\d[\d,]*(?:\.\d+)?(?:\s*(?:to|–|-)\s*\d[\d,]*(?:\.\d+)?)?\s*(?:rupees?|rs\b|inr\b|dollars?|usd\b|euros?|eur\b|pounds?|gbp\b)/gi,
+  },
+  {
+    // "Budget is 60000": no currency, but the sentence says what it is.
+    decision: "budget",
+    regex:
+      /(?<=\b(?:budget|spend)\b[^\d.;!?]{0,25})(?!(?:19|20)\d\d\b)\d{1,3}(?:,\d{2,3})+\b|(?<=\b(?:budget|spend)\b[^\d.;!?]{0,25})(?!(?:19|20)\d\d\b)\d{4,}\b/gi,
+  },
   // Hosting and accounts
   {
     decision: "hosting_accounts",

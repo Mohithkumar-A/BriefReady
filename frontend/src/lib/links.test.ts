@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from "vitest";
+import { linkState, saveClientAnswers } from "@/components/useProjectActions";
+import { buildEscalationPlan } from "./ask-plan";
+import { deriveProject } from "./derive";
+import { clearTabData, readDraft, writeDraft } from "./drafts";
+import { ClientLink, Project } from "./schema";
+import { decision, makeProject, withChoice } from "./testing";
+import { STORAGE_KEY, workspace } from "./workspace";
+
+const link: ClientLink = {
+  id: "lnk1",
+  tokenPreview: "abcdef...1234",
+  tokenHash: "h",
+  questionDecisions: ["budget"],
+  includeSketches: false,
+  createdAt: "2026-12-30T10:00:00.000Z",
+  expiresAt: "2999-01-01T00:00:00.000Z",
+  revokedAt: null,
+  submittedAt: null,
+};
+
+function open(change: Partial<ClientLink> = {}): Project {
+  const p = { ...makeProject("Need a website"), clientLinks: [{ ...link, ...change }] };
+  workspace.update(() => ({ version: 1, activeProjectId: p.id, projects: [p] }));
+  return p;
+}
+const saved = () => workspace.getSnapshot().store.projects[0];
+const send = (p: Project, text = "₹50,000") =>
+  saveClientAnswers(p.id, link.id, [{ decision: "budget", text }], {});
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  workspace.reset();
+});
+
+describe("client links", () => {
+  it("accept one set of answers and refuse a second", () => {
+    const p = open();
+    expect(send(p)).toBe("open");
+    expect(send(p, "₹1")).toBe("answered");
+    expect(decision(deriveProject(saved()), "budget").briefLine).toBe("₹50,000");
+  });
+
+  it("refuse answers once deleted or expired", () => {
+    for (const change of [
+      { revokedAt: "2026-12-31T00:00:00.000Z" },
+      { expiresAt: "2020-01-01T00:00:00.000Z" },
+    ]) {
+      expect(send(open(change))).toBe("closed");
+      expect(saved().choices).toEqual([]);
+    }
+    expect(linkState(undefined)).toBe("closed");
+  });
+
+  it("notice a deletion made in another tab while the client was typing", () => {
+    const p = open();
+    const other = { ...p, clientLinks: [{ ...link, revokedAt: "2026-12-31T00:00:00.000Z" }] };
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ version: 1, activeProjectId: p.id, projects: [other] })
+    );
+    expect(send(p)).toBe("closed");
+  });
+
+  it("deleting an answered link keeps the answers and the finished round", () => {
+    const p = open();
+    send(p);
+    const after = saved();
+    after.clientLinks[0].revokedAt = "2026-12-31T00:00:00.000Z";
+    const d = deriveProject(after);
+    expect(decision(d, "budget").status).toBe("confirmed");
+    expect(buildEscalationPlan(after, d).hasSubmittedLink).toBe(true);
+  });
+});
+
+describe("the question round", () => {
+  it("does not end with a reply that answers nothing", () => {
+    const thanks = makeProject("Need a website", "ok thanks");
+    expect(buildEscalationPlan(thanks, deriveProject(thanks)).hasFollowUpReply).toBe(false);
+    const real = makeProject("Need a website", "Budget is ₹60,000");
+    expect(buildEscalationPlan(real, deriveProject(real)).hasFollowUpReply).toBe(true);
+  });
+
+  it("a settled point moved to the call is open again", () => {
+    let p = makeProject("Need a website. Budget is ₹60,000");
+    expect(decision(deriveProject(p), "budget").status).toBe("confirmed");
+    p = withChoice(p, {
+      type: "set_status", decision: "budget", status: "unclear", actor: "freelancer",
+    });
+    const d = deriveProject(p);
+    expect(decision(d, "budget").status).toBe("unclear");
+    const { quickItems, callItems } = buildEscalationPlan(p, d);
+    expect([...quickItems, ...callItems].map((q) => q.decision.id)).toContain("budget");
+  });
+});
+
+describe("typing that is not saved yet", () => {
+  it("survives a change of screen, and goes with its project", () => {
+    writeDraft("proj_1.call", { budget: { value: "50000" } });
+    writeDraft("proj_2.call", { budget: { value: "1" } });
+    sessionStorage.setItem("briefready.link.proj_1", "http://x/c/secret");
+    const undo = clearTabData("proj_1");
+    expect(readDraft("proj_1.call", {})).toEqual({});
+    expect(sessionStorage.getItem("briefready.link.proj_1")).toBeNull();
+    expect(readDraft("proj_2.call", {})).toEqual({ budget: { value: "1" } });
+    undo();
+    expect(readDraft("proj_1.call", {})).toEqual({ budget: { value: "50000" } });
+  });
+});

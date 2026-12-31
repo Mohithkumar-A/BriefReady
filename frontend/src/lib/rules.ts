@@ -598,6 +598,12 @@ export function detectSensitiveData(text: string): string[] {
   return warnings;
 }
 
+export function sensitiveNotice(found: string[]): string {
+  const last = found[found.length - 1];
+  const list = found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${last}` : last;
+  return `This looks like it contains ${list}. Remove it before you continue.`;
+}
+
 function passesLuhn(digits: string): boolean {
   if (digits.length < 13 || digits.length > 19) return false;
   let sum = 0;

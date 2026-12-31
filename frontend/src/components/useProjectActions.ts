@@ -8,6 +8,7 @@ import {
   AIReading,
   BriefSection,
   Choice,
+  ClientLink,
   ConflictRecord,
   Priority,
   Project,
@@ -41,25 +42,35 @@ function change(projectId: string, fn: (p: Project) => Project): void {
   }));
 }
 
-function choose(projectId: string, ...choices: NewChoice[]): void {
+function stamped(choices: NewChoice[]): Choice[] {
   const createdAt = new Date().toISOString();
-  change(projectId, (p) => ({
-    ...p,
-    choices: [
-      ...p.choices,
-      ...choices.map((c) => ({ ...c, id: makeId("ch"), createdAt }) as Choice),
-    ],
-  }));
+  return choices.map((c) => ({ ...c, id: makeId("ch"), createdAt }) as Choice);
 }
 
-/** Saves a client's confirmed answers. Used by the client page and its preview. */
+function choose(projectId: string, ...choices: NewChoice[]): void {
+  change(projectId, (p) => ({ ...p, choices: [...p.choices, ...stamped(choices)] }));
+}
+
+export type LinkState = "open" | "answered" | "closed";
+
+/** A deleted or expired link is closed, and a link can be answered once. */
+export function linkState(link: ClientLink | undefined, now = Date.now()): LinkState {
+  if (!link || link.revokedAt || new Date(link.expiresAt).getTime() < now) return "closed";
+  return link.submittedAt ? "answered" : "open";
+}
+
+/**
+ * Saves a client's confirmed answers, if the link still accepts them. The link
+ * is looked up again at that moment: it may have been deleted while the client
+ * was typing. Returns how the link stood; only "open" means it was saved.
+ */
 export function saveClientAnswers(
   projectId: string,
   linkId: string,
   answers: ClientAnswer[],
   traits: TraitMap,
   options?: SaveClientOptions
-): void {
+): LinkState {
   const skipped =
     options?.requestCall && options.skippedDecisions?.length
       ? Array.from(new Set(options.skippedDecisions))
@@ -85,19 +96,29 @@ export function saveClientAnswers(
       direct: true,
     })),
   ];
-  if (nextChoices.length > 0) choose(projectId, ...nextChoices);
-  change(projectId, (p) => ({
-    ...p,
-    clientLinks: p.clientLinks.map((l) =>
-      l.id === linkId
-        ? {
-            ...l,
-            submittedAt: new Date().toISOString(),
-            ...(options?.clientNote ? { clientNote: options.clientNote } : {}),
-          }
-        : l
-    ),
-  }));
+  const found: { state: LinkState } = { state: "closed" };
+  workspace.update((store) => {
+    const project = store.projects.find((p) => p.id === projectId);
+    found.state = linkState(project?.clientLinks.find((l) => l.id === linkId));
+    if (!project || found.state !== "open") return store;
+    const now = new Date().toISOString();
+    const next: Project = {
+      ...project,
+      choices: [...project.choices, ...stamped(nextChoices)],
+      clientLinks: project.clientLinks.map((l) =>
+        l.id === linkId
+          ? {
+              ...l,
+              submittedAt: now,
+              ...(options?.clientNote ? { clientNote: options.clientNote } : {}),
+            }
+          : l
+      ),
+      updatedAt: now,
+    };
+    return { ...store, projects: store.projects.map((p) => (p.id === projectId ? next : p)) };
+  });
+  return found.state;
 }
 
 /** Everything a person can do to one project. Every choice is added, none is overwritten. */
@@ -135,6 +156,15 @@ export function useProjectActions(projectId: string) {
 
       routeToCall(decision: string, direct: boolean) {
         choose(projectId, { type: "route_to_call", decision, direct });
+      },
+
+      /** Opens a settled point again and puts it on the call sheet. */
+      moveToCall(decision: string) {
+        choose(
+          projectId,
+          { type: "set_status", decision, status: "unclear", actor: "freelancer" },
+          { type: "route_to_call", decision, direct: true }
+        );
       },
 
       /** Takes back every choice made after this moment about one point. */
@@ -267,7 +297,7 @@ export function useProjectActions(projectId: string) {
         traits: TraitMap,
         options?: SaveClientOptions
       ) {
-        saveClientAnswers(projectId, linkId, answers, traits, options);
+        return saveClientAnswers(projectId, linkId, answers, traits, options);
       },
 
       markTrait(sketchId: string, traitId: string, stance: Stance) {

@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
 import { SAMPLE_REQUESTS, SampleRequest } from "@/lib/samples";
-import { detectSensitiveData } from "@/lib/rules";
+import { detectSensitiveData, sensitiveNotice } from "@/lib/rules";
+
+/** Kept while the page is open, so visiting another step does not lose it. */
+let unsent = "";
 
 export function IntakeComposer({
   onAnalyze,
@@ -32,7 +35,7 @@ export function IntakeComposer({
   onDownloadCorrupted: () => void;
   onDismissCorrupted: () => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => unsent);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -60,6 +63,7 @@ export function IntakeComposer({
       return;
     }
     setError(null);
+    unsent = "";
     onAnalyze(cleaned, {
       title: deriveTitle(cleaned),
       isDesignWork: true,
@@ -116,7 +120,7 @@ export function IntakeComposer({
 
       <form onSubmit={handleSubmit} className="mt-7">
         <div
-          className="rounded-[12px] border bg-[var(--bg-well)] transition-colors duration-150 focus-within:border-[var(--accent-ring)]"
+          className="field-group rounded-[12px] border bg-[var(--bg-well)] transition-colors duration-150"
           style={{
             borderColor: error ? "var(--danger-border)" : "var(--border-strong)",
           }}
@@ -129,6 +133,7 @@ export function IntakeComposer({
             value={text}
             onChange={(e) => {
               setText(e.target.value);
+              unsent = e.target.value;
               if (error) setError(null);
             }}
             rows={6}
@@ -192,7 +197,7 @@ export function IntakeComposer({
             }}
           >
             <ShieldAlert className="h-4 w-4 shrink-0" style={{ color: "var(--warn)" }} strokeWidth={1.75} />
-            <span>{warnings.join(" · ")} — remove before sharing.</span>
+            <span>{sensitiveNotice(warnings)}</span>
           </div>
         )}
 

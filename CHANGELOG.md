@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.0 (2026-12-31)
+
+New in this version:
+
+- **Paste:** a simpler first page with three samples.
+- **Client's page:** numbered choices, a budget range, a page counter, a date picker, one tap to choose a layout, and "Skip rest & request a call".
+- **Ask:** answers are checked first, any question can go straight to the call, and the call sheet has its own answer boxes.
+- **Brief:** remarks from the call, and the client's original wording at the end.
+
+Fixes:
+
+- Answers typed on the call sheet are kept when another step is opened or the page is reloaded.
+- "Move to call instead" opens the point again and puts it on the call sheet.
+- A reply that answers nothing, such as "ok thanks", no longer ends the question round.
+- A client link can be answered once. Deleted and expired links refuse answers, even if the page was already open.
+- An answered link can be deleted, and its answers stay.
+- Budgets must be amounts and dates cannot be in the past. A named currency is kept as typed.
+- "Budget is 60000 rupees" and "Budget is 70000" are found.
+- Call notes no longer appear under the client's original wording.
+- A pasted reply that contains a password, key, card number or one-time code cannot be checked until it is removed.
+- Deleting a project also clears its link and unsaved typing from the tab.
+- A client who refreshes the page keeps the answers typed so far.
+- Quick check lists only what the client answered, including the layout they chose.
+- Long answers, step labels and small links fit and can be tapped on phones.
+
 ## 1.0.0 (2026-12-30)
 
 A new way through the app, in the original near-black and gold.

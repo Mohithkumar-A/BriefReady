@@ -985,6 +985,16 @@ dialog.overlay[open]::backdrop {
 }
 
 /* Shown on paper only */
+/* One frame for a box that holds a field and other parts. */
+.field-group:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.field-group :focus-visible:is(input, textarea) {
+  outline: none;
+}
+
 .br-print-only {
   display: none;
 }
@@ -1025,6 +1035,10 @@ dialog.overlay[open]::backdrop {
     background: #ffffff !important;
     color: #111111 !important;
     color-scheme: light !important;
+  }
+
+  .br-print-if-open:not([open]) {
+    display: none !important;
   }
 
   .br-no-print {

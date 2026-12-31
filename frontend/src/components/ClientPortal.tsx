@@ -14,6 +14,8 @@ import { useEffect, useRef, useState } from "react";
 import { DerivedProject } from "@/lib/schema";
 import { LAYOUT_SKETCHES, LayoutSketch } from "@/lib/sketches";
 import { ClientAnswer, SaveClientOptions, TraitMap } from "./useProjectActions";
+import { amountOf, isReversedRange, todayIso } from "@/lib/answers";
+import { clearTabData, useDraft } from "@/lib/drafts";
 import { SketchWireframe } from "./VisualSketchCard";
 import { StepHeading } from "./ui";
 
@@ -167,11 +169,11 @@ function parseDateLabelToIso(label: string): string {
 function parseBudgetRange(val: string): { min: string; max: string } {
   const v = val.trim();
   if (!v) return { min: "", max: "" };
-  const rangeMatch = /^₹?\s*([\d,]+)\s*[–-]\s*₹?\s*([\d,]+)$/.exec(v);
+  const rangeMatch = /^₹\s*(.+?)\s*–\s*₹\s*(.+)$/.exec(v);
   if (rangeMatch) return { min: rangeMatch[1], max: rangeMatch[2] };
-  const fromMatch = /^From\s*₹?\s*([\d,]+)$/i.exec(v);
+  const fromMatch = /^From\s*₹\s*(.+)$/i.exec(v);
   if (fromMatch) return { min: fromMatch[1], max: "" };
-  const upToMatch = /^Up to\s*₹?\s*([\d,]+)$/i.exec(v);
+  const upToMatch = /^Up to\s*₹\s*(.+)$/i.exec(v);
   if (upToMatch) return { min: "", max: upToMatch[1] };
   return { min: "", max: "" };
 }
@@ -194,11 +196,13 @@ function getOptionsForQuestion(question: ClientQuestion): OptionItem[] | null {
 }
 
 export function ClientPortal({
+  linkId,
   projectTitle,
   questions,
   includeSketches,
   onSubmit,
 }: {
+  linkId: string;
   projectTitle: string;
   questions: ClientQuestion[];
   includeSketches: boolean;
@@ -210,12 +214,14 @@ export function ClientPortal({
     { kind: "review" },
   ];
 
-  const [at, setAt] = useState(0);
+  const draft = `link.${linkId}`;
+  const [savedAt, setAt] = useDraft(`${draft}.at`, 0);
+  const at = Math.min(savedAt, cards.length - 1);
   const [forward, setForward] = useState(true);
   const [fixing, setFixing] = useState(false);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [pickedSketchId, setPickedSketchId] = useState<string | null>(null);
-  const [callRequested, setCallRequested] = useState(false);
+  const [answers, setAnswers] = useDraft<Record<string, string>>(`${draft}.answers`, {});
+  const [pickedSketchId, setPickedSketchId] = useDraft<string | null>(`${draft}.sketch`, null);
+  const [callRequested, setCallRequested] = useDraft(`${draft}.call`, false);
 
   const card = cards[at];
   const last = cards.length - 1;
@@ -235,7 +241,7 @@ export function ClientPortal({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [card.kind]);
+  }, [card.kind, setPickedSketchId]);
 
   function go(to: number) {
     setForward(to > at);
@@ -309,6 +315,7 @@ export function ClientPortal({
               : "Client requested a call for the remaining questions.",
         }
       : undefined;
+    clearTabData(linkId);
     onSubmit(out, {}, options);
   }
 
@@ -812,6 +819,8 @@ function AgentOptionList({
   );
 }
 
+const NOT_AN_AMOUNT = "Use a number, such as 30,000.";
+
 function BudgetRangeInput({
   value,
   onChange,
@@ -828,20 +837,20 @@ function BudgetRangeInput({
     setMaxVal(nextMax);
     const a = nextMin.trim().replace(/^₹\s*/, "");
     const b = nextMax.trim().replace(/^₹\s*/, "");
-    if (a && b) onChange(`₹${a} – ₹${b}`);
+    if ([a, b].some((x) => x && amountOf(x) === null)) onChange("");
+    else if (a && b) onChange(`₹${a} – ₹${b}`);
     else if (a) onChange(`From ₹${a}`);
     else if (b) onChange(`Up to ₹${b}`);
     else onChange("");
   }
 
-  const minNum = Number(minVal.replace(/[^\d.]/g, ""));
-  const maxNum = Number(maxVal.replace(/[^\d.]/g, ""));
-  const reversed =
-    Boolean(minVal.trim()) &&
-    Boolean(maxVal.trim()) &&
-    !Number.isNaN(minNum) &&
-    !Number.isNaN(maxNum) &&
-    minNum > maxNum;
+  const reversed = isReversedRange(minVal, maxVal);
+  const unreadable = [minVal, maxVal].some((x) => x.trim() && amountOf(x) === null);
+  /** Stops "Next" while the text is not an amount, instead of saving it. */
+  const check = (field: HTMLInputElement) =>
+    field.setCustomValidity(
+      field.value.trim() && amountOf(field.value) === null ? NOT_AN_AMOUNT : ""
+    );
 
   return (
     <div className="rounded-xl border border-line bg-panel p-4">
@@ -849,14 +858,17 @@ function BudgetRangeInput({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-soft">From</span>
-          <div className="flex items-center overflow-hidden rounded-lg border border-line bg-bg focus-within:border-accent">
+          <div className="field-group flex items-center overflow-hidden rounded-lg border border-line bg-bg">
             <span className="border-r border-line px-3 py-2.5 text-sm text-dim">₹</span>
             <input
               type="text"
               inputMode="numeric"
               value={minVal}
               aria-label="Minimum budget"
-              onChange={(e) => updateRange(e.target.value, maxVal)}
+              onChange={(e) => {
+                check(e.target);
+                updateRange(e.target.value, maxVal);
+              }}
               placeholder="30,000"
               className="w-full min-w-0 bg-transparent px-3 py-2.5 text-[15.5px] text-text placeholder:text-dim focus:outline-none"
             />
@@ -865,20 +877,28 @@ function BudgetRangeInput({
 
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-soft">To</span>
-          <div className="flex items-center overflow-hidden rounded-lg border border-line bg-bg focus-within:border-accent">
+          <div className="field-group flex items-center overflow-hidden rounded-lg border border-line bg-bg">
             <span className="border-r border-line px-3 py-2.5 text-sm text-dim">₹</span>
             <input
               type="text"
               inputMode="numeric"
               value={maxVal}
               aria-label="Maximum budget"
-              onChange={(e) => updateRange(minVal, e.target.value)}
+              onChange={(e) => {
+                check(e.target);
+                updateRange(minVal, e.target.value);
+              }}
               placeholder="55,000"
               className="w-full min-w-0 bg-transparent px-3 py-2.5 text-[15.5px] text-text placeholder:text-dim focus:outline-none"
             />
           </div>
         </label>
       </div>
+      {unreadable && (
+        <p role="alert" className="mt-2.5 text-xs text-accent">
+          {NOT_AN_AMOUNT}
+        </p>
+      )}
       {reversed && (
         <p role="alert" className="mt-2.5 text-xs text-accent">
           Minimum is higher than maximum — double-check the range.
@@ -901,7 +921,7 @@ function PagesStepperInput({
   function commit(nextCount: string) {
     setCount(nextCount);
     const n = Number(nextCount);
-    if (nextCount && Number.isInteger(n) && n >= 1) {
+    if (nextCount && Number.isInteger(n) && n >= 1 && n <= 100) {
       onChange(n === 1 ? "1 page" : `${n} pages`);
     } else {
       onChange("");
@@ -959,6 +979,8 @@ function DeadlineDateInput({
   onChange: (next: string) => void;
 }) {
   const [iso, setIso] = useState(() => parseDateLabelToIso(value));
+  const [today] = useState(() => todayIso());
+  const past = iso !== "" && iso < today;
   return (
     <div className="rounded-xl border border-line bg-panel p-5">
       <label htmlFor="client-deadline-date" className="block text-xs font-medium text-soft">
@@ -967,15 +989,21 @@ function DeadlineDateInput({
       <input
         id="client-deadline-date"
         type="date"
+        min={today}
         value={iso}
         onChange={(e) => {
           const v = e.target.value;
           setIso(v);
-          onChange(v ? formatDateLabel(v) : "");
+          onChange(v && v >= today ? formatDateLabel(v) : "");
         }}
         className="mt-2.5 h-12 w-full max-w-[240px] rounded-lg border border-line bg-bg px-3.5 text-[15.5px] text-text focus:border-accent focus:outline-none"
         style={{ colorScheme: "dark" }}
       />
+      {past && (
+        <p role="alert" className="mt-2.5 text-xs text-accent">
+          Choose today or a later date.
+        </p>
+      )}
     </div>
   );
 }

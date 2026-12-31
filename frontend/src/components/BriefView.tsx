@@ -402,6 +402,8 @@ export function BriefView({
     (d) => d.isCustom && d.status !== "ruled_out"
   );
 
+  // Call notes are the freelancer's own words, so they are not shown here.
+  const clientMessages = project.messages.filter((m) => m.kind !== "call_notes");
   const askQuestionCount = derived.openQuestions.length;
   const formattedDate = useMemo(
     () =>
@@ -990,18 +992,18 @@ export function BriefView({
 
           {/* Collapsible original client wording for quick traceability */}
           <details
-            className="mt-10 pt-5"
+            className="br-print-if-open mt-10 pt-5"
             style={{ borderTop: "1px solid var(--doc-border)" }}
           >
             <summary
-              className="cursor-pointer text-[12px] font-semibold tracking-[0.04em] uppercase select-none"
+              className="min-h-6 cursor-pointer text-[12px] font-semibold tracking-[0.04em] uppercase select-none"
               style={{ color: "var(--doc-text-dim)" }}
             >
-              Original client wording ({project.messages.length}{" "}
-              {project.messages.length === 1 ? "message" : "messages"})
+              Original client wording ({clientMessages.length}{" "}
+              {clientMessages.length === 1 ? "message" : "messages"})
             </summary>
             <div className="mt-3 space-y-3">
-              {project.messages.map((m) => (
+              {clientMessages.map((m) => (
                 <div
                   key={m.id}
                   className="rounded-[7px] px-3.5 py-2.5 text-[13px] leading-relaxed"
