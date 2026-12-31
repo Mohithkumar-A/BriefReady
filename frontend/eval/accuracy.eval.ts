@@ -8,9 +8,12 @@ import { compareReadings, readBasic, Reading } from "@/lib/api";
 import { deriveProject } from "@/lib/derive";
 import { buildProject } from "@/lib/project";
 import { ReadReply } from "@/lib/wire";
-import { CASES } from "./cases";
+import { CASES as FIRST } from "./cases";
+import { CASES as FRESH } from "./fresh";
 
 const APP = process.env.EVAL_APP ?? "http://localhost:3947";
+/** EVAL_SET=fresh measures the messages that were never used while building. */
+const CASES = process.env.EVAL_SET === "fresh" ? FRESH : FIRST;
 const HIGH = ["deliverable", "pages", "features", "deadline", "content_owner", "definition_of_done"];
 const TOPICS = [...HIGH, "goal_audience", "look_and_feel", "budget", "hosting_accounts", "approver", "post_launch_support"];
 

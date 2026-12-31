@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.1 (2027-01-01)
+
+- **A fairer accuracy test.** Ten new messages that were never used while building, and the same AI asked directly, for comparison. Over all 34 messages, 4.4% of confirmed points should not have been, against 16.5% for the AI on its own. On the ten new ones it was 10.8% against 20.9%.
+- The app itself is unchanged.
+
 ## 2.4.0 (2027-01-01)
 
 - **Waiting is always visible.** While the AI reads, a light passes over the client's words and a note says so until it is done. Buttons that work in the background show a turning ring, a reply being read and a client link being opened show where text will appear, and an open link shows that it is waiting for answers.
