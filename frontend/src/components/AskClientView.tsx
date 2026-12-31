@@ -26,7 +26,7 @@ import {
   QuickItem,
 } from "@/lib/ask-plan";
 import { isReversedRange, todayIso, withCurrency } from "@/lib/answers";
-import { readDraft, useDraft } from "@/lib/drafts";
+import { readDraft, useDraft, writeDraft } from "@/lib/drafts";
 import { detectSensitiveData, sensitiveNotice } from "@/lib/rules";
 import { ConflictRecord, DecisionView, DerivedProject, Project } from "@/lib/schema";
 import { sketchesFor } from "@/lib/sketches";
@@ -508,7 +508,7 @@ export function AskClientView({
           ...base,
           question: wordsFor(q),
           ...(q.with
-            ? { title: titleOf(q).slice(0, 80), quickAnswers: [], also: q.with.id }
+            ? { quickAnswers: [], also: { id: q.with.id, title: q.with.title } }
             : {}),
         }))
       );
@@ -572,6 +572,8 @@ export function AskClientView({
     setBusy(null);
     const { found } = onAddFollowUp(text, "follow_up", reading);
     setReplyText("");
+    // This screen may have been left meanwhile, so the kept text goes here too.
+    writeDraft(`${project.id}.reply`, "");
     setHasSentFirstAsk(true);
     if (found === 0) {
       onToast("No answers found in that reply. You can still send your questions.");
@@ -674,20 +676,15 @@ export function AskClientView({
       onAddRemarks(remarkLines);
     }
 
-    setCallDrafts((prev) => {
-      const next = { ...prev };
-      for (const ans of validAnswers) delete next[ans.decision];
-      return next;
-    });
-    if (crossAnswers.length > 0) {
-      setNoteMap((prev) => {
-        const next = { ...prev };
-        for (const c of plan.conflictItems) {
-          if (c.acrossTopics && next[c.id]?.trim()) delete next[c.id];
-        }
-        return next;
-      });
-    }
+    const leftDrafts = { ...callDrafts };
+    for (const ans of validAnswers) delete leftDrafts[ans.decision];
+    const leftNotes = { ...noteMap };
+    for (const c of plan.conflictItems) if (c.acrossTopics) delete leftNotes[c.id];
+    writeDraft(`${project.id}.call`, leftDrafts);
+    writeDraft(`${project.id}.notes`, leftNotes);
+    writeDraft(`${project.id}.extra`, "");
+    setCallDrafts(leftDrafts);
+    setNoteMap(leftNotes);
     setExtraCallDetails("");
     setCallErrors({});
     setCallSummary({
@@ -1287,7 +1284,7 @@ export function AskClientView({
                           style={
                             conflict
                               ? { backgroundColor: "rgba(251,44,54,0.12)", color: "#991b1b" }
-                              : d.status === "confirmed"
+                              : d.status === "confirmed" || d.status === "ruled_out"
                                 ? { backgroundColor: "rgba(4,120,87,0.12)", color: "#065f46" }
                                 : { backgroundColor: "var(--paper-well)", color: "var(--ink-ask)" }
                           }
@@ -1296,7 +1293,9 @@ export function AskClientView({
                             ? "Clash"
                             : d.status === "confirmed"
                               ? "Confirmed"
-                              : "Needs a pick"}
+                              : d.status === "ruled_out"
+                                ? "Not included"
+                                : "Needs a pick"}
                         </span>
                       </div>
 
@@ -1339,7 +1338,7 @@ export function AskClientView({
                             </button>
                           </div>
                         </div>
-                      ) : d.status === "confirmed" ? (
+                      ) : d.status === "confirmed" || d.status === "ruled_out" ? (
                         <div className="mt-1.5 flex items-center justify-between gap-2">
                           <p className="min-w-0 text-[14px] font-medium break-words text-ink">
                             {d.briefLine}
@@ -1580,6 +1579,7 @@ export function AskClientView({
               {/* Single integrated Call sheet (answers + validation + remarks + print) */}
               <form
                 onSubmit={handleValidateAndUpdateBrief}
+                inert={busy === "call"}
                 onKeyDown={(e) => {
                   // Enter in one box must not save a half-filled sheet mid-call.
                   if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();

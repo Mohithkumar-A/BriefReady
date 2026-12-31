@@ -6,7 +6,7 @@ import { buildProject } from "@/lib/project";
 import { DerivedProject, Project, WorkspaceStoreSchema } from "@/lib/schema";
 import { downloadTextFile, mergeImported } from "@/lib/storage";
 import { workspace } from "@/lib/workspace";
-import { linkApi, readBasic, readMore } from "@/lib/api";
+import { linkApi, readBasic, readMore, staysPrivate } from "@/lib/api";
 import { clearTabData } from "@/lib/drafts";
 import { AppHeader, Step } from "./AppHeader";
 import { AskClientView } from "./AskClientView";
@@ -154,11 +154,17 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
   }
 
   /** For news that nobody asked for: it waits until "Undo" is gone. */
-  function sayQuietly(text: string) {
-    const wait = undoUntil.current - Date.now();
-    if (wait > 0) setTimeout(() => sayQuietly(text), wait + 200);
-    else say(text);
-  }
+  const sayQuietly = useCallback(
+    (text: string) => {
+      const later = () => {
+        const wait = undoUntil.current - Date.now();
+        if (wait > 0) setTimeout(later, wait + 200);
+        else say(text);
+      };
+      later();
+    },
+    [say]
+  );
 
   /** The built-in reader's result shows at once. The AI adds what was missed. */
   async function startReading(text: string, isDesignWork: boolean) {
@@ -166,6 +172,10 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
     const project = buildProject(text, { isDesignWork, reading: basic });
     addProject(project);
     if (!reader) return;
+    if (staysPrivate(text)) {
+      say("Kept in this browser, because it looks like it contains private details.");
+      return;
+    }
     say("Checked. AI is reading it too…");
     const more = await readMore(text, basic);
     if (!more) {
@@ -174,11 +184,12 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
     }
     const added = addFindings(project.id, project.messages[0].id, more);
     if (added === null) return;
-    sayQuietly(
-      added === 0
-        ? "AI read it too. Nothing was missed."
-        : `AI found ${added} more ${added === 1 ? "point" : "points"}`
-    );
+    const doubted = more.doubted.length;
+    const news = [
+      added > 0 ? `found ${added} more ${added === 1 ? "point" : "points"}` : null,
+      doubted > 0 ? `was not sure about ${doubted}` : null,
+    ].filter(Boolean);
+    sayQuietly(news.length > 0 ? `AI ${news.join(" and ")}` : "AI read it too. Nothing was missed.");
   }
 
   function deleteProject(id: string) {
@@ -252,7 +263,7 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
             corruptedRaw={damagedRaw}
             onAnalyze={(text, options) => void startReading(text, options.isDesignWork)}
             onLoadSample={(sample) => {
-                        addProject(buildProject(sample.text, { sample }));
+              addProject(buildProject(sample.text, { sample }));
             }}
             onImportFile={(file) => void openFile(file)}
             onDownloadCorrupted={() =>
@@ -267,6 +278,7 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
             project={project}
             derived={derived}
             say={say}
+            sayQuietly={sayQuietly}
             aiOn={reader !== null}
             onGo={go}
           />
@@ -304,18 +316,20 @@ function OpenProject({
   project,
   derived,
   say,
+  sayQuietly,
   aiOn,
   onGo,
 }: {
   step: Step;
   project: Project;
   derived: DerivedProject;
+  sayQuietly: (text: string) => void;
   say: (text: string, undo?: () => void) => void;
   aiOn: boolean;
   onGo: (step: Step) => void;
 }) {
   const actions = useProjectActions(project.id);
-  useClientAnswers(project, step === "ask", say);
+  useClientAnswers(project, step === "ask", sayQuietly);
   const [shown, setShown] = useState({ step, forward: true, first: true });
   if (shown.step !== step) {
     setShown({
@@ -409,6 +423,7 @@ function StepPage({
       onUpdateBriefSection={actions.updateSection}
       onDeleteBriefSection={(id) => say("Section deleted", actions.deleteSection(id))}
       onEditBriefLine={actions.editLine}
+      onReopen={(decision) => actions.setStatus(decision, "unclear")}
       onToggleChecklist={actions.tick}
       onAddChecklistItem={actions.addTask}
       onExportJson={() => {

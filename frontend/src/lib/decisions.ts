@@ -253,15 +253,25 @@ export const LEADING_NEGATIONS = [
   /\bexclud(?:e|es|ing)\s+/i,
   /\bavoid(?:ing)?\s+/i,
   /\bnone\s+of\b/i,
+  /\b(?:(?:do|does|did|can|could|will|would|should)(?:n'?t|\s+not)|cannot|can\s+not|never)\s+(?:build|make|create|put|use|give|show|keep|afford|spend|go|pay|do|be\s+ready|finish|launch|want|need)\b/i,
+  /\b(?:remove|delete|get\s+rid\s+of|drop\s+(?=the\b|a\b|our\b))\s*/i,
+  /\bnot\s+(?:an?|the|for|before|by|until)\b/i,
+  /\b(?:budget|deadline|date|price)\s+(?:is|was)(?:n'?t|\s+not)\b/i,
 ];
+
+/** A "not" that is there, but may be about something else. It becomes a question. */
+export const DOUBTFUL_NEGATION =
+  /(?:\b(?:not|never|cannot)|n't)\b(?!\s+(?:only|just|forget|hesitate|worry|mind|wait|believe|least)\b)(?:\s+[\w'-]+){0,3}\s*$/i;
 
 /** Wording that turns down whatever comes BEFORE it: "a blog is not needed". */
 export const TRAILING_NEGATIONS = [
-  /\bnot\s+(?:needed|required|necessary|included|wanted)\b/i,
+  /\b(?:(?:is|are|was)(?:n'?t|\s+not)\s+|not\s+)(?:really\s+)?(?:needed|required|necessary|included|wanted|important)\b/i,
+  /\bunnecessary\b/i,
+  /\bvend(?:a|aa)m\b/i,
   /\bnot\s+(?:right\s+)?now\b/i,
   /\bout\s+of\s+scope\b/i,
   /\bnahi(?:n)?\b/i,
-  /\bmat\s+(?:karo|dalo|daalo|rakho|lagao)\b/i,
+  /\bmat\s+(?:karo|dalo|daalo|rakho|lagao|banao|banana)\b/i,
 ];
 
 /** Where a "not needed" stops and a new, positive wish begins. */
@@ -270,6 +280,54 @@ export const CONTRAST_BOUNDARY =
 
 export const POSITIVE_VERB =
   /\b(?:need|want|require|include|add|have|like|build|make|create|design)\b/i;
+
+/**
+ * "Login, maybe later", "a chatbot would be nice": doubt that comes after the
+ * wish. A "maybe" that starts the next wish ("a form, maybe a blog") is not one.
+ */
+export const TRAILING_MAYBE = new RegExp(
+  "^(?:\\s*(?:,|and|or|&)\\s*(?!(?:maybe|perhaps|possibly|probably)\\b)[\\w-]+(?:\\s+[\\w-]+){0,3}?)*?" +
+    "\\s*[,(]?\\s*(?:(?:but|that|it|this)\\s+)?(?:is\\s+|are\\s+|would\\s+be\\s+|can\\s+(?:be|come|wait)\\s*)?" +
+    "(?:" +
+    "(?:maybe|perhaps|possibly|probably)(?=\\s*(?:$|[.!?,;)]|later\\b|in\\b|next\\b|after\\b|some\\s?day\\b|one\\s+day\\b|for\\s+(?:now|later)\\b|not\\b))" +
+    "|later(?:\\s+on)?(?=\\s*(?:$|[.!?,;)]))" +
+    "|(?:a\\s+)?(?:nice(?:\\s+to\\s+have)?|good\\s+to\\s+have|optional)\\b" +
+    "|if\\s+(?:possible|(?:the\\s+|our\\s+)?(?:budget|time)\\s+(?:allows|permits)|there\\s+is\\s+(?:time|budget|money))\\b" +
+    "|not\\s+(?:sure|decided|final)\\b" +
+    "|in\\s+(?:the\\s+)?(?:future|phase\\s*2|second\\s+phase)\\b" +
+    ")",
+  "i"
+);
+
+/** Doubt that only matters for some topics. "Support after launch" is a firm wish. */
+export const TENTATIVE_FOR: Array<{ topics: Set<string>; patterns: RegExp[] }> = [
+  {
+    topics: new Set(["features", "pages", "booking_mode", "shop_payment_delivery"]),
+    patterns: [
+      /\bafter\s+(?:the\s+)?(?:launch|go(?:ing)?[\s-]live)\b/i,
+      /\b(?:next|second|later|future)\s+(?:phase|stage|version)\b/i,
+      /\bphase\s+(?:two|three|ii|3)\b/i,
+      /\b(?:old|current|existing|previous|present)\s+(?:web)?\s?(?:site|page|app|one)\s+(?:had|has|is|was)\b/i,
+      /\bused\s+to\s+have\b/i,
+      /\bcompetitors?\b/i,
+    ],
+  },
+  {
+    topics: new Set(["deliverable"]),
+    patterns: [/\balready\s+(?:have|got|own)\b/i, /\b(?:my|our|the)\s+(?:old|current|existing|previous|present)\b/i],
+  },
+];
+
+/** Dates that belong to something else, such as a holiday or the past. */
+export const NOT_A_DEADLINE =
+  /\b(?:started|founded|since|born|leave|holiday|vacation|birthday|was|were|opened|closed|last\s+(?:year|month|week))\b/i;
+/** What makes a bare date a deadline. */
+export const DEADLINE_CUE =
+  /\b(?:by|before|until|till|launch(?:ing|ed)?|live|ready|need(?:ed)?|want|deadline|due|deliver(?:y|ed)?|finish(?:ed)?|complet\w+|latest|done|submit|handover|start)\b/i;
+
+/** "I don't know" is an answer, but it settles nothing. */
+export const UNSURE_ANSWER =
+  /\b(?:(?:do\s+not|don'?t)\s+know|not\s+(?:yet\s+)?(?:sure|decided|certain|fixed|final)|no\s+(?:idea|clue)|unsure|undecided|you\s+(?:can\s+)?(?:decide|choose)|up\s+to\s+you|as\s+you\s+(?:like|wish)|maybe|perhaps|tbd|let\s+me\s+(?:check|think)|will\s+(?:tell|let)\s+you)\b/i;
 
 export const TENTATIVE_PATTERNS = [
   /\bmaybe\b/i,
@@ -280,8 +338,15 @@ export const TENTATIVE_PATTERNS = [
   /\bcould\b/i,
   /\bhoping\s+to\b/i,
   /\bthinking\s+(?:of|about)\b/i,
+  /\b(?:was|were|am|are)\s+thinking\b/i,
   /\bif\s+possible\b/i,
   /\blater\b/i,
+  /\bmay\s+(?:also\s+)?(?:need|want|add|have|require|be)\b/i,
+  /\bconsidering\b/i,
+  /\bcan\s+wait\b/i,
+  /\bhow\s+much\b/i,
+  /\b(?:tell|let)\s+me\s+(?:know\s+)?if\b/i,
+  /\bworth\s+it\b/i,
   /\bphase\s*2\b/i,
   /\beventually\b/i,
   /\bnot\s+sure\b/i,
@@ -297,6 +362,7 @@ export const TENTATIVE_PATTERNS = [
   /\btentative(?:ly)?\b/i,
   /\bwaiting\s+(?:on|for)\b/i,
   /^\W*(?:can|could|should|would|is|are|do|does)\s+(?:we|you|i|it|there)\b/i,
+  /^\W*(?:is|are|does|can|could|should)\s+(?!be\b)[\w-]+(?:\s+[\w-]+)*\s+(?:possible|included|needed|necessary|available|expensive|costly)\W*$/i,
   /\?/,
 ];
 

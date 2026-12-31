@@ -5,13 +5,37 @@ import { SampleRequest } from "./samples";
 import { Choice, Message, Project, StoredFinding } from "./schema";
 import { createEmptyProject, makeId } from "./storage";
 
+const BUSINESS =
+  /\b(clinic|hospital|pharmacy|restaurant|caf[eé]|bakery|salon|spa|gym|yoga studio|school|college|academy|hotel|resort|boutique|studio|agency|law firm|travel agency|shop|store|farm|temple|church|ngo)\b/i;
+const GREETING =
+  /^(?:hi|hii+|hello|hey|dear|greetings|namaste|vanakkam|good\s+(?:morning|afternoon|evening)|hope|thanks|thank\s+you|sorry)\b/i;
+const MAX_TITLE = 52;
+
+/** Cuts between words, never inside one. */
+function shorten(text: string): string {
+  if (text.length <= MAX_TITLE) return text;
+  const cut = text.slice(0, MAX_TITLE - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 20)).replace(/[\s,;:–-]+$/, "")}…`;
+}
+
+/** "Clinic website" when the message says both, or else its first useful words. */
 export function titleFrom(text: string): string {
-  const first = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find(Boolean);
-  if (!first) return "Untitled request";
-  return first.length > 52 ? `${first.slice(0, 49).trimEnd()}…` : first;
+  const what = extractFindingsLocally(text).find(
+    (f) => f.decision === "deliverable" && f.reading !== "ruled_out"
+  )?.quote;
+  const kinds = [...text.matchAll(new RegExp(BUSINESS.source, "gi"))].map((m) => m[1].toLowerCase());
+  if (what && kinds.length > 0) {
+    // In "an online store for our bakery" the bakery is the news.
+    const who = kinds.find((k) => !what.toLowerCase().includes(k));
+    const name = who ? `${who} ${what}`.toLowerCase() : what;
+    return shorten(name[0].toUpperCase() + name.slice(1));
+  }
+  const parts = text
+    .split(/\r?\n|(?<=[.!?])\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return "Untitled request";
+  return shorten(parts.find((p) => !GREETING.test(p)) ?? parts[0]);
 }
 
 /** Reads one message. In hand-marking mode nothing is read automatically. */

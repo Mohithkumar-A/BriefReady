@@ -3,6 +3,11 @@ import {
   LEADING_NEGATIONS,
   POSITIVE_VERB,
   TENTATIVE_PATTERNS,
+  TRAILING_MAYBE,
+  TENTATIVE_FOR,
+  NOT_A_DEADLINE,
+  DEADLINE_CUE,
+  DOUBTFUL_NEGATION,
   TRAILING_NEGATIONS,
   VAGUE_WORDS,
 } from "./decisions";
@@ -175,6 +180,11 @@ function commaClause(line: string, start: number, end: number): Span {
   return { start: s, end: e };
 }
 
+/** The words of the same clause that come before a position. */
+function commaClauseBefore(line: string, start: number): string {
+  return line.slice(commaClause(line, start, start).start, start);
+}
+
 const CLAUSE_VERB =
   /\b(?:is|are|was|were|will|would|should|can|needs?|has|have|had|please|takes?)\b|:/i;
 
@@ -251,11 +261,16 @@ export function phrasePolarity(
     const m = rx.exec(after);
     if (!m) continue;
     const between = after.slice(0, m.index);
-    if (/^\s*,?\s*(?:but\s+)?(?:(?:is|are|it's|that's)\s+)?(?:really\s+|definitely\s+|also\s+)?$/i.test(between)) {
+    if (/^\s*[,(]?\s*(?:but\s+)?(?:(?:is|are|it's|that's)\s+)?(?:really\s+|definitely\s+|also\s+)?$/i.test(between)) {
       return "negated";
     }
     const listOnly = /^(?:\s*(?:,|and|or|&)\s*[\w\s-]{1,30}?)+(?:\s+(?:is|are))?\s*$/i.test(between);
     if (listOnly && !POSITIVE_VERB.test(before)) return "negated";
+  }
+  if (result === "plain") {
+    // Safety net: a "not" just before the phrase that no rule above understood.
+    const near = DOUBTFUL_NEGATION.exec(commaClauseBefore(line, start));
+    if (near && !POSITIVE_VERB.test(near[0].replace(/\bhave\b/gi, ""))) return "maybe_negated";
   }
   return result;
 }
@@ -273,6 +288,8 @@ export function phraseIsTentative(
   const clause = commaClause(line, start, end);
   const text = line.slice(clause.start, clause.end).trim();
   if (TENTATIVE_PATTERNS.some((rx) => rx.test(text))) return true;
+  const sentence = sentenceAround(line, start, end);
+  if (TRAILING_MAYBE.test(line.slice(end, sentence.end))) return true;
 
   const segment = segmentAround(line, start, end);
   for (const m of line.slice(segment.start, start).matchAll(LEADING_MAYBE)) {
@@ -281,6 +298,30 @@ export function phraseIsTentative(
     if (how !== "broken") return true;
   }
   return false;
+}
+
+/** Topics whose value cannot be "not wanted": no to one amount leaves the amount open. */
+const VALUE_TOPICS = new Set(["budget", "deadline", "pages"]);
+
+/** Doubt that depends on the topic, and dates that are not deadlines. */
+function unsettledForTopic(
+  topic: string,
+  rawLine: string,
+  start: number,
+  end: number,
+  said: string | undefined
+): boolean {
+  const line = normalizeForMatch(rawLine);
+  const sentence = sentenceAround(line, start, end);
+  const text = line.slice(sentence.start, sentence.end);
+  if (TENTATIVE_FOR.some((t) => t.topics.has(topic) && t.patterns.some((rx) => rx.test(text)))) return true;
+  if (topic !== "deadline") return false;
+  const quote = line.slice(start, end);
+  if (!parseCalendarDate(quote)) return false;
+  if (NOT_A_DEADLINE.test(text) || !DEADLINE_CUE.test(text)) return true;
+  // A year that was already over when the message was written is a slip.
+  const year = /\b(20\d\d)\b/.exec(quote)?.[1];
+  return Boolean(year && said && Number(year) < Number(said.slice(0, 4)));
 }
 
 /** The words around a phrase, used to read its context. */
@@ -363,12 +404,16 @@ export function extractComparableValue(
   if (decision === "deadline" || decision === "content_owner") {
     const calendar = parseCalendarDate(quote);
     if (calendar) return { kind: "numeric", value: calendar };
-    const dateExpr = lower.match(
-      /\b(this week|next week|next month|end of (?:the |next |this )?month|month[\s-]end|tomorrow|today|(?:next |this )?(?:friday|monday|tuesday|wednesday|thursday|saturday|sunday)|in \d+\s*(?:days?|weeks?|months?))\b/
+    const spelled = lower.replace(/\b[a-z]+\b(?=\s+(?:days?|weeks?|months?)\b)/g, (w) =>
+      w === "a" ? "1" : NUMBER_WORD_MAP[w] ?? w
+    );
+    const dateExpr = spelled.match(
+      /\b(this week|next week|next month|end of (?:the |next |this )?month|month[\s-]end|tomorrow|today|(?:next |this )?(?:friday|monday|tuesday|wednesday|thursday|saturday|sunday)|(?:in|within) \d+\s*(?:days?|weeks?|months?))\b/
     );
     if (dateExpr) {
       const norm = dateExpr[1]
         .replace(/^this\s+(?!week)/, "")
+        .replace(/^within /, "in ")
         .replace(/end of (?:the |this )month/, "end of month")
         .replace(/month[\s-]end/, "end of month");
       return { kind: "numeric", value: norm };
@@ -379,14 +424,43 @@ export function extractComparableValue(
 }
 
 /** Do two statements about the same topic disagree? */
+function currencyOf(text: string): string | null {
+  if (/₹|\b(?:rs|inr|rupees?|lakhs?|lacs?|crores?)\b/i.test(text)) return "inr";
+  if (/\$|\b(?:usd|dollars?)\b/i.test(text)) return "usd";
+  if (/€|\b(?:eur|euros?)\b/i.test(text)) return "eur";
+  return /£|\b(?:gbp|pounds?)\b/i.test(text) ? "gbp" : null;
+}
+
+/** "5-7 pages", "eleven pages", "single page" and a bare "5" as numbers. */
+function pageRange(text: string): { low: number; high: number } | null {
+  const plain = text
+    .toLowerCase()
+    .replace(/\b(?:single[\s-]page|one[\s-]pager)\b/, "1 page")
+    .replace(/\b[a-z]+\b/g, (w) => NUMBER_WORD_MAP[w] ?? w);
+  const m =
+    /(\d+)\s*(?:(?:-|–|to)\s*(\d+)\s*)?(?:pages?|screens?|sections?)\b/.exec(plain) ??
+    /^\s*(\d+)\s*(?:(?:-|–|to)\s*(\d+))?\s*$/.exec(plain);
+  if (!m) return null;
+  const [low, high] = [Number(m[1]), Number(m[2] ?? m[1])];
+  return { low: Math.min(low, high), high: Math.max(low, high) };
+}
+
 export function valuesDisagree(decision: string, a: string, b: string): boolean {
   if (decision === "budget") {
     const x = parseAmount(a);
     const y = parseAmount(b);
+    const [one, other] = [currencyOf(a), currencyOf(b)];
+    if (x && y && one && other && one !== other) return true;
     return Boolean(x && y && (x.high < y.low || y.high < x.low));
+  }
+  if (decision === "pages") {
+    const [x, y] = [pageRange(a), pageRange(b)];
+    if (x && y) return x.high < y.low || y.high < x.low;
   }
   const x = extractComparableValue(decision, a);
   const y = extractComparableValue(decision, b);
+  const years = [a, b].map((q) => /\b(20\d\d)\b/.exec(q)?.[1]);
+  if (decision === "deadline" && x && y && years[0] && years[1] && years[0] !== years[1]) return true;
   return Boolean(x && y && x.value !== y.value);
 }
 
@@ -421,11 +495,15 @@ export function evaluateSingleFinding(
 
   const polarity = phrasePolarity(lineText, match.startOffset, match.endOffset);
   const isNegated = polarity !== "plain";
-  const isTentative = phraseIsTentative(
-    lineText,
-    match.startOffset,
-    match.endOffset
-  );
+  const isTentative =
+    phraseIsTentative(lineText, match.startOffset, match.endOffset) ||
+    unsettledForTopic(
+      finding.decision,
+      lineText,
+      match.startOffset,
+      match.endOffset,
+      msg?.createdAt
+    );
   const vagueHits = findVagueWordsInText(finding.quote);
   const isVagueHit = vagueHits.length > 0 || finding.reading === "vague";
 
@@ -450,7 +528,11 @@ export function evaluateSingleFinding(
 
   // Rule 2: negative sentence
   if (isNegated || finding.reading === "ruled_out") {
-    if (polarity === "negated" && finding.reading === "ruled_out") {
+    if (
+      polarity === "negated" &&
+      finding.reading === "ruled_out" &&
+      !VALUE_TOPICS.has(finding.decision)
+    ) {
       return {
         finding,
         outcome: "ruled_out",

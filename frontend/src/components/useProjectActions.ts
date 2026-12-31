@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { linkApi, Reading, readText } from "@/lib/api";
+import { linkApi, Reading, readText, SecondReading } from "@/lib/api";
 import { deriveProject } from "@/lib/derive";
 import { readMessage, withoutNew } from "@/lib/project";
 import { ingestFindingInputs } from "@/lib/rules";
@@ -12,6 +12,7 @@ import {
   ConflictRecord,
   Priority,
   Project,
+  StoredFinding,
 } from "@/lib/schema";
 import { generateSecureToken, makeId } from "@/lib/storage";
 import { ClientQuestion, LinkResults } from "@/lib/wire";
@@ -50,18 +51,24 @@ function choose(projectId: string, ...choices: NewChoice[]): void {
 export function addFindings(
   projectId: string,
   messageId: string,
-  found: Reading["findings"]
+  { added, doubted }: SecondReading
 ): number | null {
   const message = workspace
     .getSnapshot()
     .store.projects.find((p) => p.id === projectId)
     ?.messages.find((m) => m.id === messageId);
   if (!message) return null;
-  const { stored } = ingestFindingInputs(found, message, "ai", () => makeId("f"), message.createdAt);
+  const { stored } = ingestFindingInputs(added, message, "ai", () => makeId("f"), message.createdAt);
+  const isDoubted = (f: StoredFinding) =>
+    f.messageId === messageId &&
+    doubted.some((x) => x.line === f.line && x.start === f.startOffset && x.decision === f.decision);
   change(projectId, (p) => ({
     ...p,
     messages: p.messages.map((m) => (m.id === messageId ? { ...m, analyzedMode: "api" } : m)),
-    findings: [...p.findings, ...stored],
+    findings: [
+      ...p.findings.map((f) => (isDoubted(f) ? { ...f, reading: "vague" as const } : f)),
+      ...stored,
+    ],
   }));
   return stored.length;
 }
@@ -82,11 +89,7 @@ export function applyClientAnswers(
     // Another tab may have brought them in already.
     if (!project || !link || link.submittedAt || link.revokedAt) return store;
     applied = true;
-    // One answer to a joined question counts for both of its topics.
-    const answers = results.answers.flatMap((a) => {
-      const also = link.joined?.[a.decision];
-      return also ? [a, { ...a, decision: also }] : [a];
-    });
+    const { answers } = results;
     const asked = [
       ...link.questionDecisions.flatMap((id) => [id, link.joined?.[id] ?? []].flat()),
       ...(link.includeSketches ? ["look_and_feel"] : []),
@@ -307,7 +310,7 @@ export function useProjectActions(projectId: string) {
               questionDecisions: questions.map((q) => q.decision),
               includeSketches: sketchIds.length > 0,
               joined: Object.fromEntries(
-                questions.flatMap((q) => (q.also ? [[q.decision, q.also]] : []))
+                questions.flatMap((q) => (q.also ? [[q.decision, q.also.id]] : []))
               ),
               createdAt: new Date().toISOString(),
               expiresAt,
@@ -325,7 +328,12 @@ export function useProjectActions(projectId: string) {
         const project = workspace.getSnapshot().store.projects.find((p) => p.id === projectId);
         const key = project?.clientLinks.find((l) => l.id === linkId)?.ownerKey;
         try {
-          if (key) await linkApi.delete(key);
+          if (key) {
+            // Answers sent a moment ago are brought in before they are erased.
+            const last = await linkApi.results(key);
+            if (last.state === "answered") applyClientAnswers(projectId, linkId, last);
+            await linkApi.delete(key);
+          }
         } catch {
           return false;
         }

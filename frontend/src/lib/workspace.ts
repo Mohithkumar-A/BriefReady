@@ -58,6 +58,28 @@ function load(): WorkspaceSnapshot {
   return { ready: true, store, damagedRaw, saveFailed: false };
 }
 
+/** What another tab saved, while this tab keeps the project it has open. */
+function reload(): WorkspaceSnapshot {
+  const mine = snapshot;
+  const next = load();
+  if (!mine) return next;
+  let { store } = next;
+  if (mine.saveFailed) {
+    // This tab holds work that could not be saved. Keep the newer of each.
+    const theirs = new Map(store.projects.map((p) => [p.id, p]));
+    const newer = mine.store.projects.filter((p) => (theirs.get(p.id)?.updatedAt ?? "") < p.updatedAt);
+    const ids = new Set(newer.map((p) => p.id));
+    store = { ...store, projects: [...newer, ...store.projects.filter((p) => !ids.has(p.id))] };
+    const raw = JSON.stringify(store);
+    const saved = write(STORAGE_KEY, raw);
+    if (saved) lastRaw = raw;
+    next.saveFailed = !saved;
+  }
+  const open = mine.store.activeProjectId;
+  const stillThere = open === null || store.projects.some((p) => p.id === open);
+  return { ...next, store: stillThere ? { ...store, activeProjectId: open } : store };
+}
+
 function emit(next: WorkspaceSnapshot) {
   snapshot = next;
   listeners.forEach((l) => l());
@@ -65,7 +87,7 @@ function emit(next: WorkspaceSnapshot) {
 
 function onStorage(e: StorageEvent) {
   // The client page can be open in another tab; its answers must not be lost.
-  if (e.key === null || e.key === STORAGE_KEY || e.key === DAMAGED_KEY) emit(load());
+  if (e.key === null || e.key === STORAGE_KEY || e.key === DAMAGED_KEY) emit(reload());
 }
 
 export const workspace = {
@@ -89,7 +111,7 @@ export const workspace = {
 
   update(change: (store: WorkspaceStore) => WorkspaceStore): void {
     let current = workspace.getSnapshot();
-    if (!current.saveFailed && read(STORAGE_KEY) !== lastRaw) current = load();
+    if (read(STORAGE_KEY) !== lastRaw) current = reload();
     const store = change(current.store);
     const raw = JSON.stringify(store);
     // If the damaged text could not be moved aside, never write over it.

@@ -27,6 +27,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  // The round development button covers words in the bottom left corner.
+  devIndicators: false,
   turbopack: {
     rules: {
       "*.css": {

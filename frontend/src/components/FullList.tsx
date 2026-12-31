@@ -70,7 +70,10 @@ export function FullList({
       ref={dialogRef}
       aria-labelledby="all-points-title"
       className="overlay"
-      onClose={onClose}
+      onClose={(e) => {
+        // In development effects run twice, and the first closing is not real.
+        if (!e.currentTarget.open) onClose();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) dialogRef.current?.close();
       }}
@@ -490,7 +493,10 @@ function Transcript({
   ];
 
   return (
-    <section aria-label="The client's words" className="lg:sticky lg:top-24">
+    <section
+      aria-label="The client's words"
+      className="lg:sticky lg:top-24 lg:max-h-[calc(100dvh-9rem)] lg:overflow-y-auto"
+    >
       <div ref={rootRef} className="space-y-3">
         {project.messages.map((m) => (
           <figure key={m.id} className="rounded-xl rounded-tl-sm bg-raised px-5 py-4">
@@ -515,6 +521,7 @@ function Transcript({
 
       {picked && (
         <form
+          ref={(form) => form?.scrollIntoView({ block: "nearest" })}
           className="enter mt-3 rounded-xl border border-line-strong bg-raised p-5"
           onSubmit={(e) => {
             e.preventDefault();

@@ -21,6 +21,9 @@ const WEEKDAY =
 const SUPPLIES =
   "(?:text|copy|content|photos?|images?|pictures?|prices?|logos?|videos?|menu)";
 
+/** One to four words between the commas of a list. */
+const PAGE_NAME = "[a-z][a-z&'-]*(?: (?!(?:is|are|we|which|that|would|should)\\b)[a-z&'-]+){0,3}";
+
 const EXTRACTION_PATTERNS: PatternSpec[] = [
   // What is being made
   {
@@ -38,13 +41,21 @@ const EXTRACTION_PATTERNS: PatternSpec[] = [
   {
     decision: "pages",
     regex:
-      /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:pages?|screens?|sections?)(?:\s*[:(]\s*[a-z][\w ]*(?:,\s*(?:and\s+)?[a-z][\w ]*)+)?|\b(?:single[\s-]page|one[\s-]pager|home,\s*services(?:,\s*\w+)*|about\s+and\s+contact|(?:contact|pricing|gallery|booking|about|services)\s+page)\b/gi,
+      /\b(?:\d+\s*(?:-|–|to)\s*)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\s*(?:pages?|screens?|sections?)\b(?!\s+(?:per|each|(?:for\s+)?(?:each|every)|for\s+(?:the|my|our)?\s*\w+\s+each)\b)(?:\s*[:(]\s*[a-z][\w ]*(?:,\s*(?:and\s+)?[a-z][\w ]*)+)?|\b(?:single[\s-]page|one[\s-]pager|(?:contact|pricing|gallery|booking|about|services)\s+page)\b/gi,
+  },
+  {
+    // A list of page names: after "pages ...:", or starting with "Home".
+    decision: "pages",
+    regex: new RegExp(
+      `(?<=\\bpages?\\b[^.;!?:\\n]{0,30}:\\s*)${PAGE_NAME}(?:\\s*,\\s*${PAGE_NAME})+|\\bhome(?:\\s*page)?(?:\\s*,\\s*${PAGE_NAME})+`,
+      "gi"
+    ),
   },
   // Features. Turned-down ones are still found, and then marked as ruled out.
   {
     decision: "features",
     regex:
-      /\b(?:online\s+booking|appointment\s+booking|booking\s+system|booking(?!\s+page)|online\s+payments?|payment\s+gateway|payments?(?!\s+(?:terms|by))|whatsapp\s+(?:button|chat|link)|live\s+chat|chatbot|contact\s+form|(?:inquiry|enquiry|lead|request)\s+form|blog(?:\s*\/\s*cms)?|cms|admin\s+panel|user\s+(?:login|accounts?)|customer\s+login|login|patient\s+portal|live\s+calendar|product\s+catalog(?:ue)?|shopping\s+cart|checkout|reviews?\s+section|testimonials|newsletter(?:\s+sign[\s-]?up)?|multi-?\s?language|(?:search\s+(?:bar|box|function)|product\s+search)|(?:google\s+)?maps?|(?:photo\s+)?gallery(?!\s+page))\b/gi,
+      /\b(?:online\s+booking|appointment\s+booking|(?:book|reserve)\s+(?:an?\s+|their\s+)?(?:appointments?|tables?|slots?|visits?|class(?:es)?|rooms?)(?:\s+online)?|order\s+online|booking\s+system|booking(?!\s+page)|online\s+payments?|payment\s+gateway|payments?(?!\s+(?:terms|by))|whatsapp\s+(?:button|chat|link|confirmations?|messages?|notifications?|reminders?)|live\s+chat|chatbot|contact\s+form|(?:inquiry|enquiry|lead|request)\s+form|blog(?:\s*\/\s*cms)?|cms|admin\s+panel|user\s+(?:login|accounts?)|customer\s+login|login|patient\s+portal|live\s+calendar|product\s+catalog(?:ue)?|shopping\s+cart|checkout|reviews?\s+section|testimonials|newsletter(?:\s+sign[\s-]?up)?|multi-?\s?language|(?:search\s+(?:bar|box|function)|product\s+search)|(?:google\s+)?maps?|(?:photo\s+)?gallery(?!\s+page))\b/gi,
   },
   {
     decision: "booking_mode",
@@ -60,7 +71,7 @@ const EXTRACTION_PATTERNS: PatternSpec[] = [
   {
     decision: "deadline",
     regex: new RegExp(
-      `\\b(?:before\\s+(?:the\\s+)?end\\s+of\\s+(?:next\\s+|this\\s+|the\\s+)?month|end\\s+of\\s+(?:the\\s+|next\\s+|this\\s+)?month|month[\\s-]end|launch(?:ing)?\\s+(?:by\\s+|on\\s+|before\\s+)?(?:next\\s+week|next\\s+month|${WEEKDAY}|tomorrow|end\\s+of\\s+month|${DAY_MONTH}|${MONTH_DAY}|${NUMERIC_DATE})|this\\s+week|next\\s+week|next\\s+month|(?:by|before)\\s+(?:${WEEKDAY}|tomorrow|${MONTH}(?!\\s+\\d))|(?:in|within)\\s+(?:\\d+|a|one|two|three|four|six)\\s*(?:days?|weeks?|months?)|quickly|asap|soon|urgently|urgent|jaldi|${DAY_MONTH}|${MONTH_DAY}|${NUMERIC_DATE})\\b`,
+      `\\b(?:before\\s+(?:the\\s+)?end\\s+of\\s+(?:next\\s+|this\\s+|the\\s+)?month|end\\s+of\\s+(?:the\\s+|next\\s+|this\\s+)?month|month[\\s-]end|launch(?:ing)?\\s+(?:by\\s+|on\\s+|before\\s+)?(?:next\\s+week|next\\s+month|${WEEKDAY}|tomorrow|end\\s+of\\s+month|${DAY_MONTH}|${MONTH_DAY}|${NUMERIC_DATE})|this\\s+week|next\\s+week|next\\s+month|(?:by|before)\\s+(?:${WEEKDAY}|tomorrow|${MONTH}(?!\\s+\\d))|(?:in|within)\\s+(?:\\d+|a|one|two|three|four|five|six|eight|ten)\\s*(?:days?|weeks?|months?)|quickly|asap|soon|urgently|urgent|jaldi|${DAY_MONTH}|${MONTH_DAY}|${NUMERIC_DATE})\\b`,
       "gi"
     ),
   },
@@ -100,13 +111,13 @@ const EXTRACTION_PATTERNS: PatternSpec[] = [
   {
     decision: "budget",
     regex:
-      /(?:\b(?:around|roughly|approx\.?|approximately|about|under|up\s+to|max(?:imum)?)\s+)?(?:(?:\b(?:rs\.?|inr|usd|eur)\s*|[₹$€£]\s*)\d[\d,]*(?:\.\d+)?(?:\s*(?:k|l|lakhs?|lacs?|cr|crore|thousand)\b)?(?:\s*(?:to|–|-)\s*(?:\b(?:rs\.?|inr|usd|eur)\s*|[₹$€£]\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:k|l|lakhs?|lacs?|cr|thousand)\b)?)?|\b\d[\d,]*(?:\.\d+)?(?:\s*k)?\s*(?:to|–|-)\s*\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|lacs?|thousand)\b|\b\d[\d,]*(?:\.\d+)?\s*(?:k|lakhs?|lacs?|thousand)\b)(?!\s*(?:visitors?|users?|followers?|views?|customers?|products?|orders?|items?|subscribers?|words?|people|students?|patients?|rows?|records?))/gi,
+      /(?:\b(?:around|roughly|approx\.?|approximately|about|under|up\s+to|max(?:imum)?)\s+)?(?:(?:\b(?:rs\.?|inr|usd|eur)\s*|[₹$€£]\s*)\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s*(?:k|l|lakhs?|lacs?|cr|crores?|thousand)\b)?(?:\s*(?:to|–|-)\s*(?:\b(?:rs\.?|inr|usd|eur)\s*|[₹$€£]\s*)?\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s*(?:k|l|lakhs?|lacs?|cr|crores?|thousand)\b)?)?|\b\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s*k)?\s*(?:to|–|-)\s*\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:k|lakhs?|lacs?|crores?|thousand)\b|\b\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:k|lakhs?|lacs?|crores?|thousand)\b)(?!\s*(?:visitors?|users?|followers?|views?|customers?|products?|orders?|items?|subscribers?|words?|people|students?|patients?|rows?|records?))/gi,
   },
   {
     // "60000 rupees": the currency comes after the number.
     decision: "budget",
     regex:
-      /\b\d[\d,]*(?:\.\d+)?(?:\s*(?:to|–|-)\s*\d[\d,]*(?:\.\d+)?)?\s*(?:rupees?|rs\b|inr\b|dollars?|usd\b|euros?|eur\b|pounds?|gbp\b)/gi,
+      /\b\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s*(?:to|–|-)\s*\d(?:[\d,]*\d)?(?:\.\d+)?)?\s*(?:rupees?|rs\b|inr\b|dollars?|usd\b|euros?|eur\b|pounds?|gbp\b)/gi,
   },
   {
     // "Budget is 60000": no currency, but the sentence says what it is.
@@ -126,7 +137,18 @@ const EXTRACTION_PATTERNS: PatternSpec[] = [
     regex:
       /(?:\b(?:Dr|Mr|Mrs|Ms)\.?\s+)?\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?|I|[Mm]y\s+(?:co-?founder|partner|director|boss|manager|wife|husband))\s+(?:(?:will|must|has\s+to)\s+)?(?:(?:handles?|gives?|does|do)\s+(?:the\s+)?)?(?:final\s+)?approv(?:e|es|al|als)\b(?:\s+(?:everything|it|the\s+work|the\s+design))?/g,
   },
+  {
+    // "The final yes is from my father, Dr. Rao", "Asha decides everything".
+    decision: "approver",
+    regex:
+      /\bfinal\s+(?:yes|say|word|ok(?:ay)?|approval|decision|call)\s+(?:is|comes|will\s+(?:be|come))\s+(?:from\s+|by\s+|with\s+)?[^.,;!?]+(?:,\s*(?:Dr|Mr|Mrs|Ms)\.?\s+[A-Z][a-z]+)?|(?:\b(?:Dr|Mr|Mrs|Ms)\.?\s+)?\b(?:[A-Z][a-z]+|[Mm]y\s+\w+)\s+(?:decides(?:\s+(?:everything|it\s+all))?|has\s+the\s+final\s+(?:say|word)|signs\s+(?:it\s+)?off)\b/g,
+  },
   // Support afterwards
+  {
+    decision: "post_launch_support",
+    regex:
+      /\b(?:look\s+after|maintain|take\s+care\s+of)\s+(?:it|the\s+(?:site|website|app))(?:\s+for\s+(?:\w+\s+)?(?:weeks?|months?|years?))?\b/gi,
+  },
   {
     decision: "post_launch_support",
     regex:
@@ -136,7 +158,16 @@ const EXTRACTION_PATTERNS: PatternSpec[] = [
 
 /** Amounts in sentences like these are prices or fees, not the budget. */
 const PRICE_CONTEXT =
-  /\b(?:shipping|delivery|flat|per|each|priced?|prices?|charges?|charged|mrp|costs?\s+me|below|above)\b/i;
+  /\b(?:shipping|delivery|flat|per|each|priced?|prices?|charges?|charged|mrp|costs?|fees?|sell(?:s|ing)?|sold|tickets?|earn(?:s|ed|ing)?|revenue|turnover|income|salar(?:y|ies)|rent|profits?|below|above)\b/i;
+/** Unless the sentence is about paying for this work. */
+const WORK_CONTEXT =
+  /\b(?:budget|spend|pay\s+you|your\s+(?:fee|charges?|price)|(?:website|site|app|logo|project|work|design|it|this|everything)\s+(?:should|must|can|could|may|will|to|cannot|can't)\s+(?:not\s+)?cost)\b/i;
+
+/** True for "a consultation costs ₹500": an amount, but not what the work may cost. */
+export function isPriceNotBudget(line: string, start: number, end: number): boolean {
+  const around = clauseText(line, start, end);
+  return PRICE_CONTEXT.test(around) && !WORK_CONTEXT.test(around);
+}
 
 /** A finding plus where it starts, so repeated phrases stay apart. */
 export type LocatedFinding = FindingInput & { start: number };
@@ -165,12 +196,7 @@ export function extractFindingsLocally(rawText: string): LocatedFinding[] {
         const start = m.index + lead;
         const end = start + m[0].trim().length;
         if (end <= start) continue;
-        if (spec.decision === "budget") {
-          const around = clauseText(line, start, end);
-          if (PRICE_CONTEXT.test(around) && !/\b(?:budget|spend)\b/i.test(around)) {
-            continue;
-          }
-        }
+        if (spec.decision === "budget" && isPriceNotBudget(line, start, end)) continue;
         // Keep the longest reading when two overlap on the same topic.
         const clash = onLine.findIndex(
           (r) => r.decision === spec.decision && start < r.end && end > r.start
@@ -200,12 +226,19 @@ export function extractFindingsLocally(rawText: string): LocatedFinding[] {
 
     // "Photos by 5 Jan" says when content arrives. It is not a second deadline.
     const content = onLine.filter((r) => r.decision === "content_owner");
+    // "Gallery" in a list of pages is a page, not a feature.
+    const lists = onLine.filter((r) => r.decision === "pages" && r.quote.includes(","));
     results.push(
       ...onLine
         .filter(
           (r) =>
             r.decision !== "deadline" ||
             !content.some((c) => r.start >= c.start && r.end <= c.end)
+        )
+        .filter(
+          (r) =>
+            r.decision !== "features" ||
+            !lists.some((l) => r.start >= l.start && r.end <= l.end)
         )
         .sort((a, b) => a.start - b.start)
     );

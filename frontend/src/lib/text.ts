@@ -34,12 +34,13 @@ const UNIT: Record<string, number> = {
   lacs: 100_000,
   cr: 10_000_000,
   crore: 10_000_000,
+  crores: 10_000_000,
 };
 
 /** Reads "₹45,000", "45k", "1.5 lakh" and "40k to 50k" as numbers. */
 export function parseAmount(quote: string): AmountRange | null {
   const rx =
-    /(\d[\d,]*(?:\.\d+)?)\s*(thousand|lakhs?|lacs?|crore|cr|k|l)?(?![a-z])/gi;
+    /(\d[\d,]*(?:\.\d+)?)\s*(thousand|lakhs?|lacs?|crores?|cr|k|l)?(?![a-z])/gi;
   const found: Array<{ n: number; unit?: string }> = [];
   for (const m of quote.matchAll(rx)) {
     const n = Number(m[1].replace(/,/g, ""));
@@ -84,6 +85,10 @@ export function joinPhrases(items: string[]): string {
   return `${kept.slice(0, -1).join(", ")} and ${kept[kept.length - 1]}`;
 }
 
+/** "booking" says nothing that "book an appointment" does not. */
+const bookingKey = (t: string) => ` ${t.toLowerCase().replace(/\bbook(?:ings?)?\b/g, "book")} `;
+const isBareBooking = (t: string) => bookingKey(t).trim() === "book";
+
 export function distinctPhrases(items: string[]): string[] {
   const out: string[] = [];
   for (const raw of items) {
@@ -91,8 +96,10 @@ export function distinctPhrases(items: string[]): string[] {
     if (!item) continue;
     const low = item.toLowerCase();
     if (out.some((o) => o.toLowerCase().includes(low))) continue;
+    if (isBareBooking(item) && out.some((o) => bookingKey(o).includes(" book "))) continue;
     for (let i = out.length - 1; i >= 0; i--) {
-      if (low.includes(out[i].toLowerCase())) out.splice(i, 1);
+      const said = low.includes(out[i].toLowerCase());
+      if (said || (isBareBooking(out[i]) && bookingKey(item).includes(" book "))) out.splice(i, 1);
     }
     out.push(item);
   }

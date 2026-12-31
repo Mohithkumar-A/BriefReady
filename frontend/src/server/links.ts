@@ -89,7 +89,12 @@ export async function answerLink(
   const row = await find(input.token);
   if (!row) return { state: "closed" };
   if (row.answered) return { state: "answered" };
-  const asked = new Set(z.array(ClientQuestionSchema).parse(row.questions).map((q) => q.decision));
+  const asked = new Set(
+    z
+      .array(ClientQuestionSchema)
+      .parse(row.questions)
+      .flatMap((q) => [q.decision, ...(q.also ? [q.also.id] : [])])
+  );
   if ((row.sketch_ids as string[]).length > 0) asked.add("look_and_feel");
   if (input.answers.some((a) => !asked.has(a.decision))) throw new Refused(400, "not asked");
   // One statement, so two sendings at once or a deletion in between cannot slip through.
@@ -101,7 +106,15 @@ export async function answerLink(
      returning link_id`,
     [hash(input.token), JSON.stringify(input.answers), input.callRequested]
   );
-  if (saved) return { state: "saved" };
+  if (saved) {
+    // An answer on the last day must still be there when the freelancer looks.
+    await query(
+      `update links set expires_at = greatest(expires_at, now() + $2 * interval '1 day')
+       where client_hash = decode($1, 'hex')`,
+      [hash(input.token), LINK_DAYS]
+    );
+    return { state: "saved" };
+  }
   return { state: (await find(input.token)) ? "answered" : "closed" };
 }
 

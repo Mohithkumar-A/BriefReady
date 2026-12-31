@@ -2,6 +2,7 @@ import {
   FIXED_DECISIONS,
   PRIORITY_RANK,
   getEffectivePriority,
+  UNSURE_ANSWER,
 } from "./decisions";
 import {
   evaluateSingleFinding,
@@ -22,7 +23,7 @@ import {
   StoredFinding,
 } from "./schema";
 import { getSketchTraitMeta } from "./sketches";
-import { distinctPhrases, joinPhrases } from "./text";
+import { distinctPhrases, joinPhrases, normalizeForMatch } from "./text";
 
 interface DecisionMeta {
   id: string;
@@ -77,6 +78,10 @@ function latestPersonAnswer(
     if (c.type === "resolve_conflict" && c.decision === decisionId) {
       // Picking one side settles the point, even if the client wrote "maybe".
       const kept = project.findings.find((f) => f.id === c.keepFindingId);
+      // Between a yes and a no, dropping the other side is enough: the other
+      // wishes on this topic stay as they were.
+      const gone = project.findings.find((f) => f.id === c.supersededFindingId);
+      if (kept?.reading === "ruled_out" || gone?.reading === "ruled_out") continue;
       if (kept?.decision === decisionId && !supersededIds.has(kept.id)) {
         latest = {
           choiceId: c.id,
@@ -110,7 +115,7 @@ function toPersonAnswer(
   if (c.type === "client_confirm_answer") {
     return {
       choiceId: c.id,
-      status: "confirmed",
+      status: UNSURE_ANSWER.test(normalizeForMatch(c.answerText)) ? "unclear" : "confirmed",
       text: c.answerText.trim(),
       source: "Confirmed by the client",
       createdAt: c.createdAt,
@@ -260,7 +265,45 @@ function findDisagreement(
       settled = record;
     }
   }
+
+  // The same thing asked for and turned down.
+  const refused = active
+    .filter((e) => e.outcome === "ruled_out")
+    .map((e) => e.finding)
+    .filter((f) => !answer || f.createdAt > answer.createdAt);
+  const firm = new Set(active.filter((e) => e.outcome === "confirmed").map((e) => e.finding.id));
+  const wanted = statements.filter((s) => isAnswerFinding(s) || firm.has(s.id));
+  for (const a of wanted) {
+    for (const b of refused) {
+      if (!sameThing(a.quote, b.quote)) continue;
+      const resolution = resolutionFor(project, decision.id, a, b);
+      const no = `no ${b.quote}`;
+      const record: ConflictRecord = {
+        id: `conflict:${decision.id}:${a.id}:${b.id}`,
+        decision: decision.id,
+        decisionTitle: decision.title,
+        kind: "semantic",
+        acrossTopics: false,
+        findingA: a,
+        findingB: { ...b, quote: no, displayLabel: no },
+        summary: `There are two different answers: "${a.quote}" and "${no}".`,
+        resolved: Boolean(resolution),
+        resolution: resolution?.resolution,
+        resolutionNote: resolution?.note,
+      };
+      if (!resolution) return record;
+      settled ??= record;
+    }
+  }
   return settled;
+}
+
+/** "Online booking" and "booking" are the same wish; "blog" and "login" are not. */
+function sameThing(a: string, b: string): boolean {
+  const core = (t: string) =>
+    ` ${normalizeForMatch(t).toLowerCase().replace(/\b(?:an?|the|our|online)\b/g, " ").replace(/s\b/g, "").replace(/\s+/g, " ").trim()} `;
+  const [x, y] = [core(a), core(b)];
+  return x.trim() !== "" && y.trim() !== "" && (x.includes(y) || y.includes(x));
 }
 
 /**
@@ -329,8 +372,10 @@ export function deriveProject(project: Project): DerivedProject {
   const decisionList: DecisionMeta[] = [];
   for (const def of FIXED_DECISIONS) {
     if (def.isFollowUp) {
-      if (def.id === "booking_mode" && !bookingTriggered) continue;
-      if (def.id === "shop_payment_delivery" && !shopTriggered) continue;
+      // Words filed under it, by hand or by AI, also bring a topic in.
+      const mentioned = activeAll.some((e) => e.finding.decision === def.id);
+      if (def.id === "booking_mode" && !bookingTriggered && !mentioned) continue;
+      if (def.id === "shop_payment_delivery" && !shopTriggered && !mentioned) continue;
     }
     decisionList.push({
       id: def.id,
@@ -483,6 +528,8 @@ export function deriveProject(project: Project): DerivedProject {
       quotes = [...confirmedFindings, ...unclearFindings, ...ruledOutFindings].map(
         (e) => e.finding.quote
       );
+      // The client's own "not sure yet" is worth showing.
+      if (answer.status === "unclear" && answer.text) quotes = [answer.text];
       if (answer.status !== "unclear") {
         briefLine =
           answer.text ||
@@ -495,7 +542,9 @@ export function deriveProject(project: Project): DerivedProject {
       reasonSummary =
         answer.note ||
         (answer.source === "Confirmed by the client"
-          ? "The client confirmed this."
+          ? answer.status === "unclear"
+            ? "The client is not sure yet."
+            : "The client confirmed this."
           : "You answered this.");
     } else if (conflict?.resolved && conflict.resolution === "keep_tbc") {
       status = "unclear";
@@ -570,7 +619,15 @@ export function deriveProject(project: Project): DerivedProject {
           ? distinctPhrases(unclearFindings.map((e) => e.finding.quote)).filter(
               (q) => !quotes.some((k) => k.toLowerCase() === q.toLowerCase())
             )
-          : [],
+          : status === "confirmed" && answer
+            ? // Something new said after the answer must not disappear.
+              distinctPhrases(
+                [...confirmedFindings, ...unclearFindings]
+                  .filter((e) => e.finding.createdAt > answer.createdAt)
+                  .map((e) => e.finding.quote)
+                  .filter((q) => !sameThing(answer.text, q))
+              )
+            : [],
       answeredByPerson,
       queuedForClient,
       conflict,
@@ -761,9 +818,15 @@ export function deriveProject(project: Project): DerivedProject {
       );
     } else if (confirmedFeatureFindings.length > 0) {
       const seen = new Set<string>();
+      // The same things the brief lists, so nothing is ticked off twice.
+      const listed = new Set(
+        distinctPhrases(confirmedFeatureFindings.map((ef) => ef.finding.displayLabel)).map((l) =>
+          l.toLowerCase()
+        )
+      );
       for (const ef of confirmedFeatureFindings) {
         const key = ef.finding.displayLabel.toLowerCase();
-        if (seen.has(key)) continue;
+        if (seen.has(key) || !listed.has(key.trim())) continue;
         seen.add(key);
         pushCheck(
           `feat:${ef.finding.id}`,

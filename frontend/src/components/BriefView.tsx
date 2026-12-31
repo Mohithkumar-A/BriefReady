@@ -15,7 +15,7 @@ import {
   Sun,
   Trash2,
 } from "lucide-react";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatBriefMarkdown } from "@/lib/format";
 import { htmlToMarkdown, sanitizeHtml } from "@/lib/html";
 import { valuesDisagree } from "@/lib/rules";
@@ -38,6 +38,18 @@ function PrintedText({
   );
 }
 
+/**
+ * Fields here save when they lose focus. When the page switches first, as with
+ * the browser's Back button, they save while being taken away.
+ */
+function useSaveOnLeave(save: () => void) {
+  const latest = useRef(save);
+  useEffect(() => {
+    latest.current = save;
+  });
+  useLayoutEffect(() => () => latest.current(), []);
+}
+
 /** A text field that always shows its whole text, on screen and on paper. */
 function GrowingField({
   value,
@@ -45,11 +57,14 @@ function GrowingField({
   onCommit,
   className = "",
   style,
+  printEmpty = "",
   ...rest
 }: {
   value: string;
   onChange: (v: string) => void;
   onCommit: () => void;
+  /** What paper shows while the field is empty. Hints for typing never print. */
+  printEmpty?: string;
 } & Omit<
   React.ComponentPropsWithoutRef<"textarea">,
   "value" | "onChange" | "onBlur" | "onKeyDown" | "rows"
@@ -62,6 +77,7 @@ function GrowingField({
     el.style.height = `${el.scrollHeight}px`;
   }, []);
   useEffect(fit, [fit, value]);
+  useSaveOnLeave(onCommit);
   useEffect(() => {
     // The width changes with the window and on paper, so the height must too.
     const el = ref.current;
@@ -99,7 +115,7 @@ function GrowingField({
     />
       {/* A text box keeps its on-screen height on paper and would cut long answers. */}
       <PrintedText className={className} style={style}>
-        {value}
+        {value || printEmpty}
       </PrintedText>
     </>
   );
@@ -123,6 +139,17 @@ function RichEditable({
   const ref = useRef<HTMLDivElement>(null);
   const initializedRef = useRef(false);
 
+  function save() {
+    const field = ref.current;
+    if (!field) return;
+    // An emptied field keeps a stray line break; clear it so the hint returns.
+    const empty = !field.textContent?.trim();
+    if (empty) field.innerHTML = "";
+    const next = empty ? "" : sanitizeHtml(field.innerHTML);
+    if (next !== sanitizeHtml(html)) onSave(next);
+  }
+  useSaveOnLeave(save);
+
   return (
     <div
       ref={(node) => {
@@ -145,14 +172,7 @@ function RichEditable({
         if (html) document.execCommand("insertHTML", false, sanitizeHtml(html));
         else document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
       }}
-      onBlur={() => {
-        if (!ref.current) return;
-        const clean = sanitizeHtml(ref.current.innerHTML);
-        // An emptied field keeps a stray line break; clear it so the hint returns.
-        const empty = !ref.current.textContent?.trim();
-        if (empty) ref.current.innerHTML = "";
-        onSave(empty ? "" : clean);
-      }}
+      onBlur={save}
       className={`br-editable outline-none ${className ?? ""}`}
       style={style}
     />
@@ -244,6 +264,7 @@ function BriefFieldRow({
           aria-label={d.title}
           onChange={(v) => onChangeDraft(d.id, v)}
           onCommit={() => onCommit(d)}
+          printEmpty="To be confirmed"
           placeholder={placeholder}
           className="min-w-0 rounded-[4px] bg-transparent px-1 py-0.5 text-[14.5px] transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] placeholder:italic placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
           style={{
@@ -346,6 +367,7 @@ export function BriefView({
   onUpdateBriefSection,
   onDeleteBriefSection,
   onEditBriefLine,
+  onReopen,
   onToggleChecklist,
   onAddChecklistItem,
   onExportJson,
@@ -364,6 +386,7 @@ export function BriefView({
   ) => void;
   onDeleteBriefSection: (id: string) => void;
   onEditBriefLine: (decisionId: string, text: string) => void;
+  onReopen: (decisionId: string) => void;
   onToggleChecklist: (itemId: string, checked: boolean) => void;
   onAddChecklistItem: (label: string) => void;
   onExportJson: () => void;
@@ -429,6 +452,29 @@ export function BriefView({
     [project.createdAt]
   );
 
+  function saveNames() {
+    const next = { clientName: clientName.trim(), preparedBy: preparedBy.trim() };
+    if (next.clientName !== (project.clientName ?? "") || next.preparedBy !== (project.preparedBy ?? "")) {
+      onUpdateMeta(next);
+    }
+  }
+  useSaveOnLeave(saveNames);
+
+  // Reloading or closing the page skips the usual saving, so the open field is
+  // closed first.
+  useEffect(() => {
+    const finish = () => {
+      const field = document.activeElement;
+      if (field instanceof HTMLElement && field.matches("textarea, input, [contenteditable]")) field.blur();
+    };
+    window.addEventListener("pagehide", finish);
+    window.addEventListener("beforeunload", finish);
+    return () => {
+      window.removeEventListener("pagehide", finish);
+      window.removeEventListener("beforeunload", finish);
+    };
+  }, []);
+
   function execFormat(cmd: string) {
     document.execCommand(cmd, false);
   }
@@ -443,9 +489,17 @@ export function BriefView({
     const trimmed = raw.trim();
     const current = d.status === "confirmed" || d.editedText ? d.briefLine : "";
     if (trimmed !== current) {
-      // An emptied line goes back to being open.
-      onEditBriefLine(d.id, trimmed);
-      onToast(trimmed ? "Updated — marked Edited by you" : "Cleared — open again");
+      if (trimmed) {
+        onEditBriefLine(d.id, trimmed);
+        onToast("Updated — marked Edited by you");
+      } else if (d.answeredByPerson && d.quotes.length > 0) {
+        onEditBriefLine(d.id, "");
+        onToast("Your words are removed. The client's are back.");
+      } else {
+        // An emptied line goes back to being open, whatever the message says.
+        onReopen(d.id);
+        onToast("Cleared — open again");
+      }
     }
     setInlineDrafts((prev) => {
       const next = { ...prev };
@@ -698,7 +752,7 @@ export function BriefView({
                   type="text"
                   value={clientName}
                   onChange={(e) => setClientName(e.target.value)}
-                  onBlur={() => onUpdateMeta({ clientName: clientName.trim() })}
+                  onBlur={saveNames}
                   placeholder="Client name"
                   className="br-no-print mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
@@ -720,7 +774,7 @@ export function BriefView({
                   type="text"
                   value={preparedBy}
                   onChange={(e) => setPreparedBy(e.target.value)}
-                  onBlur={() => onUpdateMeta({ preparedBy: preparedBy.trim() })}
+                  onBlur={saveNames}
                   placeholder="Your name or studio"
                   className="br-no-print mt-0.5 w-full rounded-[4px] bg-transparent px-1 py-0.5 text-[13.5px] font-medium outline-none focus:bg-[var(--doc-focus-bg)] placeholder:font-normal placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
                   style={{ color: "var(--doc-text)" }}
@@ -924,7 +978,7 @@ export function BriefView({
                     id={`doc-chk-${item.id}`}
                     checked={item.checked}
                     onChange={(e) => onToggleChecklist(item.id, e.target.checked)}
-                    className="mt-1 h-4 w-4 shrink-0 rounded accent-[#c6a664]"
+                    className="mt-1 h-4 w-4 shrink-0 rounded accent-[#c6a664] max-sm:-mt-0.5 max-sm:h-6 max-sm:w-6"
                   />
                   <label
                     htmlFor={`doc-chk-${item.id}`}
@@ -975,7 +1029,7 @@ export function BriefView({
                   onFocus={() => {
                     if (focusSectionId === sec.id) setFocusSectionId(null);
                   }}
-                  onBlur={(e) =>
+                  onChange={(e) =>
                     onUpdateBriefSection(sec.id, {
                       heading: e.target.value.trim(),
                     })

@@ -4,7 +4,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { it } from "vitest";
-import { addedByAi, readBasic, Reading } from "@/lib/api";
+import { compareReadings, readBasic, Reading } from "@/lib/api";
 import { deriveProject } from "@/lib/derive";
 import { buildProject } from "@/lib/project";
 import { ReadReply } from "@/lib/wire";
@@ -82,8 +82,11 @@ it("measures both readers", async () => {
     if (reply.source === "ai") {
       used++;
       seconds.push(s);
-      const more = addedByAi(c.text, mine.findings, reply.findings);
-      both.set(c.id, { source: "ai", findings: [...mine.findings, ...more] });
+      const { added, doubted } = compareReadings(c.text, mine.findings, reply.findings);
+      const careful = mine.findings.map((f) =>
+        doubted.includes(f) ? { ...f, reading: "vague" as const } : f
+      );
+      both.set(c.id, { source: "ai", findings: [...careful, ...added] });
     } else both.set(c.id, mine);
     console.log(`${c.id}: ${reply.source} ${s.toFixed(1)}s, ${both.get(c.id)!.findings.length - mine.findings.length} added`);
   }

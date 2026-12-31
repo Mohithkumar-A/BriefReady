@@ -248,17 +248,25 @@ export function ClientPortal({
   const pickedSketch = sketches.find((s) => s.id === pickedSketchId) ?? null;
   const hasLookInQuestions = questions.some((q) => q.decision === "look_and_feel");
 
-  const given = questions
+  // A joined question has two topics, each with its own answer.
+  const topics = questions.flatMap((q, card) => [
+    { decision: q.decision, title: q.title, card },
+    ...(q.also ? [{ decision: q.also.id, title: q.also.title, card }] : []),
+  ]);
+  const given = topics
     .map((q) => ({ ...q, text: (answers[q.decision] ?? "").trim() }))
     .filter((q) => q.text);
 
-  const totalItems = questions.length + (includeSketches ? 1 : 0);
+  const totalItems = topics.length + (includeSketches ? 1 : 0);
   const answeredCount = given.length + (includeSketches && pickedSketch ? 1 : 0);
   const skippedCount = totalItems - answeredCount;
 
   const hasAnswer =
-    card.kind === "question" && Boolean(answers[card.question.decision]?.trim());
+    card.kind === "question" &&
+    [card.question.decision, card.question.also?.id].some((id) => id && answers[id]?.trim());
   const hasVisualPick = Boolean(pickedSketch);
+  // Once everything is answered there is nothing left for a call.
+  const wantsCall = callRequested && skippedCount > 0;
 
   async function send(requestCall: boolean) {
     if (sending) return;
@@ -307,7 +315,11 @@ export function ClientPortal({
             }}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-medium text-accent">{card.question.title}</p>
+              <p className="text-xs font-medium text-accent">
+                {card.question.also
+                  ? `${card.question.title} + ${card.question.also.title.toLowerCase()}`
+                  : card.question.title}
+              </p>
               {!fixing && (
                 <button
                   type="button"
@@ -324,11 +336,22 @@ export function ClientPortal({
             </StepHeading>
 
             <div className="mt-5">
-              <QuizField
-                question={card.question}
-                value={answers[card.question.decision] ?? ""}
-                onChange={(val) => setAnswer(card.question.decision, val)}
-              />
+              {card.question.also ? (
+                <TwoTopics
+                  topics={[
+                    { id: card.question.decision, title: card.question.title },
+                    card.question.also,
+                  ]}
+                  answers={answers}
+                  onChange={setAnswer}
+                />
+              ) : (
+                <QuizField
+                  question={card.question}
+                  value={answers[card.question.decision] ?? ""}
+                  onChange={(val) => setAnswer(card.question.decision, val)}
+                />
+              )}
             </div>
 
             <NavButtons
@@ -429,14 +452,14 @@ export function ClientPortal({
             {/* Clear collected vs skipped summary + status banner */}
             <div
               className={`mt-4 rounded-xl border px-4 py-3.5 ${
-                !callRequested && skippedCount === 0
+                !wantsCall && skippedCount === 0
                   ? "border-[var(--ok-border)] bg-ok-bg"
                   : "border-[var(--warn-border)] bg-[var(--warn-bg)]"
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[14.5px] font-medium">
-                  {!callRequested && skippedCount === 0 ? (
+                  {!wantsCall && skippedCount === 0 ? (
                     <>
                       <CheckCircle2 size={18} className="shrink-0 text-ok" aria-hidden="true" />
                       <span className="text-ok">Everything looks clear — ready to send</span>
@@ -445,7 +468,7 @@ export function ClientPortal({
                     <>
                       <Phone size={17} className="shrink-0 text-accent" aria-hidden="true" />
                       <span className="text-text">
-                        {callRequested
+                        {wantsCall
                           ? skippedCount === totalItems
                             ? "No problem — we’ll cover everything on a quick call"
                             : `We’ll cover the remaining ${skippedCount} ${skippedCount === 1 ? "question" : "questions"} on a quick call`
@@ -464,7 +487,7 @@ export function ClientPortal({
             </div>
 
             <ul className="mt-5 divide-y divide-line border-y border-line">
-              {questions.map((q, i) => {
+              {topics.map((q) => {
                 const text = (answers[q.decision] ?? "").trim();
                 return (
                   <li key={q.decision} className="flex items-start gap-3 py-3.5">
@@ -476,13 +499,13 @@ export function ClientPortal({
                         </span>
                       ) : (
                         <span className="mt-0.5 inline-flex items-center gap-1.5 text-[14px] text-dim">
-                          {callRequested ? "Will cover on call" : "Skipped"}
+                          {wantsCall ? "Will cover on call" : "Skipped"}
                         </span>
                       )}
                     </span>
                     <button
                       type="button"
-                      onClick={() => fix(i)}
+                      onClick={() => fix(q.card)}
                       className="btn btn-quiet shrink-0 text-sm"
                       aria-label={`${text ? "Change" : "Answer"}: ${q.title}`}
                     >
@@ -502,7 +525,7 @@ export function ClientPortal({
                       </span>
                     ) : (
                       <span className="mt-0.5 block text-[14px] text-dim">
-                        {callRequested ? "Will cover on call" : "Skipped"}
+                        {wantsCall ? "Will cover on call" : "Skipped"}
                       </span>
                     )}
                   </span>
@@ -534,7 +557,7 @@ export function ClientPortal({
               </button>
 
               <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center">
-                {skippedCount > 0 && !callRequested && !sending && (
+                {skippedCount > 0 && !wantsCall && !sending && (
                   <button
                     type="button"
                     onClick={() => {
@@ -550,13 +573,13 @@ export function ClientPortal({
 
                 <button
                   type="button"
-                  disabled={sending || (!callRequested && answeredCount === 0)}
-                  onClick={() => void send(callRequested)}
+                  disabled={sending || (!wantsCall && answeredCount === 0)}
+                  onClick={() => void send(wantsCall)}
                   className="btn btn-main min-h-13"
                 >
                   {sending ? (
                     "Sending…"
-                  ) : callRequested ? (
+                  ) : wantsCall ? (
                     <>
                       <Phone size={18} aria-hidden="true" />
                       Send &amp; request a call
@@ -571,7 +594,7 @@ export function ClientPortal({
               </div>
             </div>
 
-            {!callRequested && answeredCount === 0 && (
+            {!wantsCall && answeredCount === 0 && (
               <p className="mt-3 text-note text-dim sm:text-right">
                 Answer at least one question, or request a call instead.
               </p>
@@ -600,8 +623,7 @@ function QuizField({
   value: string;
   onChange: (next: string) => void;
 }) {
-  // A question about two topics is answered in the client's own words.
-  const id = question.also ? "" : question.decision;
+  const id = question.decision;
 
   if (id === "budget") {
     return <BudgetRangeInput value={value} onChange={onChange} />;
@@ -615,7 +637,7 @@ function QuizField({
     return <DeadlineDateInput value={value} onChange={onChange} />;
   }
 
-  const options = question.also ? null : getOptionsForQuestion(question);
+  const options = getOptionsForQuestion(question);
   if (options) {
     return <AgentOptionList options={options} value={value} onChange={onChange} />;
   }
@@ -630,6 +652,35 @@ function QuizField({
       placeholder="Write as much or as little as you like…"
       className="field resize-y bg-panel"
     />
+  );
+}
+
+/** Two short boxes on one screen, so that each topic gets its own answer. */
+function TwoTopics({
+  topics,
+  answers,
+  onChange,
+}: {
+  topics: Array<{ id: string; title: string }>;
+  answers: Record<string, string>;
+  onChange: (id: string, next: string) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      {topics.map((t) => (
+        <label key={t.id} className="block">
+          <span className="mb-1.5 block text-sm font-medium text-soft">{t.title}</span>
+          <textarea
+            rows={3}
+            maxLength={2000}
+            value={answers[t.id] ?? ""}
+            onChange={(e) => onChange(t.id, e.target.value)}
+            placeholder="Write as much or as little as you like…"
+            className="field resize-y bg-panel"
+          />
+        </label>
+      ))}
+    </div>
   );
 }
 

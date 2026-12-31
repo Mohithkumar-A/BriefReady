@@ -29,8 +29,8 @@ export const ClientQuestionSchema = z.object({
   question: z.string().min(1).max(600),
   quickAnswers: z.array(z.string().min(1).max(300)).max(8),
   isConflict: z.boolean().optional(),
-  /** A second, closely related topic that the same answer covers. */
-  also: decisionId.optional(),
+  /** A second, closely related topic asked on the same screen, with its own box. */
+  also: TopicSchema.optional(),
 });
 export type ClientQuestion = z.infer<typeof ClientQuestionSchema>;
 
@@ -71,7 +71,7 @@ export type ClientAnswer = z.infer<typeof ClientAnswerSchema>;
 export const AnswerLinkRequest = z
   .object({
     token: secret,
-    answers: z.array(ClientAnswerSchema).max(MAX_LINK_QUESTIONS + 1),
+    answers: z.array(ClientAnswerSchema).max(MAX_LINK_QUESTIONS * 2 + 1),
     callRequested: z.boolean(),
   })
   .refine((a) => a.answers.length > 0 || a.callRequested)

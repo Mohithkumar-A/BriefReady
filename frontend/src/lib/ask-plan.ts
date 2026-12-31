@@ -183,8 +183,8 @@ export function clientQuestions(derived: DerivedProject, ids: string[]): ClientQ
         title: d.title,
         question: (open?.question ?? d.preparedQuestion).slice(0, 600),
         quickAnswers: conflict
-          ? [conflict.findingA.quote, conflict.findingB.quote]
-          : d.clientAnswers,
+          ? [conflict.findingA.quote, conflict.findingB.quote].map((q) => q.slice(0, 300))
+          : d.clientAnswers.filter((a) => a.length <= 300),
         isConflict: Boolean(conflict),
       },
     ];

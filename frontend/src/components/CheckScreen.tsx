@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowRight, List, MessageCircleQuestionMark, Pencil } from "lucide-react";
+import { readDraft, writeDraft } from "@/lib/drafts";
 import { RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DecisionView, DerivedProject, Project } from "@/lib/schema";
 import { FullList } from "./FullList";
@@ -51,8 +52,9 @@ export function CheckScreen({
   const isOpen = (d: DecisionView) =>
     open.has(d.id) && !(d.id === "look_and_feel" && visualText !== null);
   const included = derived.decisions.filter((d) => d.status !== "ruled_out" || d.answeredByPerson);
-  const must = included.filter((d) => d.priority === "high");
-  const rest = included.filter((d) => d.priority !== "high");
+  // Two answers that clash hold up a quote too, whatever the topic: the brief counts them the same way.
+  const must = included.filter((d) => d.priority === "high" || d.conflict);
+  const rest = included.filter((d) => !must.includes(d));
   const order = [...must, ...rest];
   const toDo = (d: DecisionView) => isOpen(d) && !d.queuedForClient;
 
@@ -85,7 +87,7 @@ export function CheckScreen({
   function goOn(from: DecisionView) {
     const at = order.indexOf(from);
     const next = order.slice(at + 1).find(toDo);
-    if (next && !(from.priority === "high" && next.priority !== "high")) {
+    if (next && !(must.includes(from) && rest.includes(next))) {
       setActive(next.id);
       return;
     }
@@ -164,6 +166,7 @@ export function CheckScreen({
           >
             <OpenBlank
               d={d}
+              draftKey={`${project.id}.check.${d.id}`}
               visualText={d.id === "look_and_feel" ? visualText : null}
               first={order[0]?.id === d.id}
               onAnswer={(text, source) =>
@@ -295,7 +298,7 @@ export function CheckScreen({
         </div>
       </section>
 
-      {current && !listOpen && <Wire rowRef={activeRowRef} watch={active} />}
+      {current && !listOpen && <Wire rowRef={activeRowRef} watch={active} lit={[...lit].join(" ")} />}
       {listOpen && (
         <FullList
           project={project}
@@ -493,6 +496,7 @@ function OpenBlank({
   d,
   visualText,
   first,
+  draftKey,
   onAnswer,
   onPick,
   onAskClient,
@@ -501,6 +505,8 @@ function OpenBlank({
   onSkip,
 }: {
   d: DecisionView;
+  /** Where typing is kept, so that opening another point does not lose it. */
+  draftKey: string;
   visualText: string | null;
   first: boolean;
   onAnswer: (text: string, source: Element | null) => void;
@@ -513,7 +519,17 @@ function OpenBlank({
   const conflict = openConflict(d);
   const sides = conflict && !conflict.acrossTopics ? conflict : null;
   const settled = d.status === "confirmed" ? d.briefLine : "";
-  const [text, setText] = useState(settled);
+  const [typed, setTyped] = useState<string | null>(() => readDraft(draftKey, null));
+  const text = typed ?? settled;
+  const setText = (next: string) => {
+    setTyped(next);
+    writeDraft(draftKey, next === settled ? null : next);
+  };
+  /** The typing has served its purpose once the point is settled another way. */
+  const forget = () => {
+    setTyped(null);
+    writeDraft(draftKey, null);
+  };
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const note = known(d, visualText);
   const ready = text.trim() !== "";
@@ -532,7 +548,10 @@ function OpenBlank({
             <button
               key={side}
               type="button"
-              onClick={(e) => onPick(side, e.currentTarget)}
+              onClick={(e) => {
+                forget();
+                onPick(side, e.currentTarget);
+              }}
               className="btn btn-ink min-h-14 min-w-0 px-5 text-lead break-words sm:min-w-36"
             >
               {side === "keep_a" ? sides.findingA.quote : sides.findingB.quote}
@@ -547,7 +566,10 @@ function OpenBlank({
               <button
                 key={a}
                 type="button"
-                onClick={(e) => onAnswer(a, e.currentTarget)}
+                onClick={(e) => {
+                  forget();
+                  onAnswer(a, e.currentTarget);
+                }}
                 className="btn btn-ink min-h-12 text-left font-medium"
               >
                 {a}
@@ -563,7 +585,11 @@ function OpenBlank({
           e.preventDefault();
           if (!ready) inputRef.current?.focus();
           else if (text.trim() === settled) onSkip();
-          else onAnswer(text.trim(), inputRef.current);
+          else {
+            const answer = text.trim();
+            forget();
+            onAnswer(answer, inputRef.current);
+          }
         }}
       >
         <textarea
@@ -660,59 +686,123 @@ function WhatNext({
   );
 }
 
-/** Joins the lit words to the open blank, on screens wide enough for both. */
-function Wire({ rowRef, watch }: { rowRef: RefObject<HTMLLIElement | null>; watch: string | null }) {
-  const pathRef = useRef<SVGPathElement>(null);
+/** The scrolling column that holds the client's words on wide screens. */
+const wordsColumn = () => document.querySelector<HTMLElement>("aside .words")?.parentElement ?? null;
+
+/**
+ * Joins the lit words to the open blank, on screens wide enough for both. A
+ * point can have several phrases, such as two answers that clash: every one in
+ * view gets its own line. When a point opens and none of its phrases is in
+ * view, the message scrolls to the first.
+ */
+function Wire({
+  rowRef,
+  watch,
+  lit,
+}: {
+  rowRef: RefObject<HTMLLIElement | null>;
+  watch: string | null;
+  /** Changes when other phrases light up. */
+  lit: string;
+}) {
+  const groupRef = useRef<SVGGElement>(null);
   const dotRef = useRef<SVGCircleElement>(null);
+
   useEffect(() => {
+    const column = wordsColumn();
+    const marks = [...(column?.querySelectorAll<HTMLElement>(".mark-active") ?? [])];
+    if (!column || marks.length === 0 || column.clientHeight === 0) return;
+    const view = column.getBoundingClientRect();
+    const inView = marks.some((m) => {
+      const r = m.getBoundingClientRect();
+      return r.top >= view.top && r.bottom <= view.bottom;
+    });
+    if (inView) return;
+    const first = marks[0].getBoundingClientRect();
+    column.scrollTo({
+      top: column.scrollTop + first.top - view.top - view.height / 3,
+      behavior: wantsLessMotion() ? "auto" : "smooth",
+    });
+  }, [watch, lit]);
+
+  useEffect(() => {
+    const group = groupRef.current;
+    const dot = dotRef.current;
+    if (!group || !dot) return;
     let frame = 0;
     const draw = () => {
       frame = 0;
-      const path = pathRef.current;
-      const dot = dotRef.current;
       const row = rowRef.current?.firstElementChild;
-      const marks = [...document.querySelectorAll<HTMLElement>("aside .words .mark-active")];
-      const line = marks.at(-1)?.closest("p");
-      if (!path || !dot || !row) return;
-      let d = "";
-      if (line && window.innerWidth >= 1024) {
-        // Start where the sentence ends, so the line never crosses the words.
-        const range = document.createRange();
-        range.selectNodeContents(line);
-        const end = [...range.getClientRects()].at(-1);
+      const column = wordsColumn();
+      const lines: string[] = [];
+      if (row && column && window.innerWidth >= 1024) {
+        const view = column.getBoundingClientRect();
+        const textEdge = column.querySelector(".words")?.getBoundingClientRect().right ?? view.right;
         const box = row.getBoundingClientRect();
-        const y1 = end ? end.top + end.height / 2 : 0;
+        const x2 = box.left;
         const y2 = Math.min(Math.max(box.top + 34, 90), window.innerHeight - 30);
-        if (end && y1 > 60 && y1 < window.innerHeight && box.bottom > 90 && box.top < window.innerHeight - 40) {
-          const x1 = end.right + 10;
-          const x2 = box.left;
-          const bend = Math.max(30, (x2 - x1) / 2);
-          d = `M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
-          dot.setAttribute("cx", String(x2));
-          dot.setAttribute("cy", String(y2));
+        const rowInView = box.bottom > 90 && box.top < window.innerHeight - 40;
+        const inView = (y: number) => y > view.top + 8 && y < view.bottom - 8;
+        // One line per sentence, however many of its words are lit.
+        const sentences = new Map<Element, DOMRect>();
+        for (const mark of column.querySelectorAll<HTMLElement>(".mark-active")) {
+          const sentence = mark.closest("p");
+          const at = [...mark.getClientRects()].find((r) => inView(r.top + r.height / 2));
+          if (sentence && at) sentences.set(sentence, at);
         }
+        for (const [sentence, at] of rowInView ? sentences : []) {
+          // Leave where the sentence ends, straight to the edge of the text, and
+          // bend only in the gap beside it: the line never crosses the words.
+          const range = document.createRange();
+          range.selectNodeContents(sentence);
+          const end = [...range.getClientRects()].at(-1);
+          if (!end) continue;
+          // With the end of a long sentence out of view, start beside the lit words.
+          const endInView = inView(end.top + end.height / 2);
+          const y1 = endInView ? end.top + end.height / 2 : at.top + at.height / 2;
+          const x1 = Math.min(endInView ? end.right + 10 : view.right - 20, x2 - 24);
+          const edge = Math.min(Math.max(x1, textEdge), x2 - 24);
+          const bend = Math.max(24, (x2 - edge) / 2);
+          lines.push(`M${x1} ${y1} H${edge} C${edge + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`);
+        }
+        dot.setAttribute("cx", String(x2));
+        dot.setAttribute("cy", String(y2));
       }
-      path.setAttribute("d", d);
-      dot.style.display = d ? "" : "none";
+      [...group.children].forEach((path, n) => path.setAttribute("d", lines[n] ?? ""));
+      dot.style.display = lines.length > 0 ? "" : "none";
     };
     const later = () => {
       if (!frame) frame = requestAnimationFrame(draw);
     };
     later();
     const settle = setTimeout(draw, 340);
+    // Rows and words also move when something above them opens, closes or loads.
+    const moved = new ResizeObserver(later);
+    moved.observe(document.body);
+    const column = wordsColumn();
+    if (column?.firstElementChild) moved.observe(column.firstElementChild);
     window.addEventListener("scroll", later, { passive: true, capture: true });
     window.addEventListener("resize", later);
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(settle);
+      moved.disconnect();
       window.removeEventListener("scroll", later, { capture: true });
       window.removeEventListener("resize", later);
     };
-  }, [rowRef, watch]);
+  }, [rowRef, watch, lit]);
+
   return (
     <svg aria-hidden="true" className="pointer-events-none fixed inset-0 z-10 h-full w-full max-lg:hidden">
-      <path key={watch} ref={pathRef} pathLength={1} className="wire" fill="none" stroke="var(--accent)" strokeWidth={2.5} />
+      <g ref={groupRef} key={`${watch} ${lit}`}>
+        {Array.from({ length: MAX_WIRES }, (_, n) => (
+          <path key={n} pathLength={1} className="wire" fill="none" stroke="var(--accent)" strokeWidth={2.5} />
+        ))}
+      </g>
       <circle ref={dotRef} r={5} fill="var(--accent-deep)" style={{ display: "none" }} />
     </svg>
   );
 }
+
+/** More lines than this would be a tangle, not a help. */
+const MAX_WIRES = 4;

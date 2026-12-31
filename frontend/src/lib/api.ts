@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { extractFindingsLocally } from "./analyzer";
-import { detectSensitiveData, ingestFindingInputs } from "./rules";
+import { extractFindingsLocally, isPriceNotBudget } from "./analyzer";
+import { detectSensitiveData, ingestFindingInputs, splitLines } from "./rules";
 import { FindingInput, Message } from "./schema";
 import {
   AnswerLinkReply,
@@ -50,27 +50,49 @@ export function readBasic(text: string): Reading {
   return { source: "basic", findings: extractFindingsLocally(text) };
 }
 
+export interface SecondReading {
+  /** Phrases the built-in reader missed. */
+  added: Found[];
+  /** Phrases it took as firm, but which the AI reads as doubtful or not wanted. */
+  doubted: Found[];
+}
+
 /**
- * What the AI found beyond the built-in reader. Where both found the same
- * words, the built-in reader's exact phrase stays.
+ * Compares the AI's reading with the built-in one. Where both found the same
+ * words the built-in phrase stays, but the more careful reading wins: it turns
+ * a confirmed point into a question, never the other way round.
  */
-export function addedByAi(text: string, basic: Found[], ai: Found[]): Found[] {
+export function compareReadings(text: string, basic: Found[], ai: Found[]): SecondReading {
   const place = (f: Found) =>
     ingestFindingInputs([f], asMessage(text), "ai", () => "").stored[0] ?? null;
-  const taken = basic.flatMap((f) => place(f) ?? []);
-  return ai.filter((f) => {
+  const known = basic.flatMap((f) => {
     const at = place(f);
-    if (!at) return false;
-    const known = taken.some(
-      (t) =>
-        t.line === at.line &&
-        t.startOffset < at.endOffset &&
-        t.endOffset > at.startOffset &&
-        (t.decision === at.decision || at.reading === "ruled_out")
-    );
-    if (!known) taken.push(at);
-    return !known;
+    return at ? [{ f, at }] : [];
   });
+  const added: Found[] = [];
+  const doubted = new Set<Found>();
+  for (const f of ai) {
+    const at = place(f);
+    if (!at) continue;
+    const line = splitLines(text)[at.line - 1];
+    if (at.decision === "budget" && isPriceNotBudget(line, at.startOffset, at.endOffset)) continue;
+    const same = known.filter(
+      (k) =>
+        k.at.line === at.line &&
+        k.at.startOffset < at.endOffset &&
+        k.at.endOffset > at.startOffset &&
+        (k.at.decision === at.decision || at.reading === "ruled_out")
+    );
+    if (same.length === 0) {
+      added.push(f);
+      known.push({ f, at });
+    } else if (at.reading !== "stated") {
+      same
+        .filter((k) => k.f.reading === "stated" && k.at.decision === at.decision && basic.includes(k.f))
+        .forEach((k) => doubted.add(k.f));
+    }
+  }
+  return { added, doubted: [...doubted] };
 }
 
 /** Asks the AI. Null when it cannot be used, for whatever reason. */
@@ -79,16 +101,18 @@ export async function readMore(
   basic: Reading,
   topics: Topic[] = [],
   wait = 50_000
-): Promise<Found[] | null> {
-  // Text with a password or card number does not leave this browser.
-  if (detectSensitiveData(text).length > 0) return null;
+): Promise<SecondReading | null> {
+  if (staysPrivate(text)) return null;
   try {
     const reply = await post("read", { text, topics }, ReadReply, wait);
-    return reply.source === "ai" ? addedByAi(text, basic.findings, reply.findings) : null;
+    return reply.source === "ai" ? compareReadings(text, basic.findings, reply.findings) : null;
   } catch {
     return null;
   }
 }
+
+/** Text with a password, key, card number or code does not leave this browser. */
+export const staysPrivate = (text: string) => detectSensitiveData(text).length > 0;
 
 /** Someone is watching a button here, so a busy AI is not waited for any longer. */
 const PATIENCE = 20_000;
@@ -98,7 +122,10 @@ export async function readText(text: string, topics: Topic[] = []): Promise<Read
   const basic = readBasic(text);
   const more = await readMore(text, basic, topics, PATIENCE);
   if (!more) return basic;
-  return { source: "ai", findings: [...basic.findings, ...more].sort((a, b) => a.line - b.line) };
+  const careful = basic.findings.map((f) =>
+    more.doubted.includes(f) ? { ...f, reading: "vague" as const } : f
+  );
+  return { source: "ai", findings: [...careful, ...more.added].sort((a, b) => a.line - b.line) };
 }
 
 /** Friendlier words for the client's questions, by topic. Empty when the AI cannot help. */

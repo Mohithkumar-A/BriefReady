@@ -19,10 +19,23 @@ interface Piece {
   found?: EvaluatedFinding;
 }
 
-function cut(line: string, found: EvaluatedFinding[]): Piece[] {
-  const spans = found
+/**
+ * Cuts a line at its phrases. Two topics can share words, and only one mark
+ * fits there: the phrase of the open point comes first, then the longer one.
+ */
+function cut(line: string, found: EvaluatedFinding[], first: (e: EvaluatedFinding) => boolean): Piece[] {
+  const length = (e: EvaluatedFinding) => e.finding.endOffset - e.finding.startOffset;
+  const spans: EvaluatedFinding[] = [];
+  found
     .filter((e) => !e.removed && !e.superseded && e.outcome !== "discarded")
-    .sort((a, b) => a.finding.startOffset - b.finding.startOffset);
+    .sort((a, b) => Number(first(b)) - Number(first(a)) || length(b) - length(a))
+    .forEach((e) => {
+      const overlaps = spans.some(
+        (s) => s.finding.startOffset < e.finding.endOffset && s.finding.endOffset > e.finding.startOffset
+      );
+      if (!overlaps) spans.push(e);
+    });
+  spans.sort((a, b) => a.finding.startOffset - b.finding.startOffset);
   const out: Piece[] = [];
   let at = 0;
   for (const e of spans) {
@@ -78,7 +91,11 @@ export function MessageText({
       {lines.map((line, i) => {
         if (onlyLine !== undefined && onlyLine !== i + 1) return null;
         if (!line.trim()) return <br key={i} />;
-        const pieces = cut(line, all.filter((e) => e.finding.line === i + 1));
+        const pieces = cut(
+          line,
+          all.filter((e) => e.finding.line === i + 1),
+          (e) => (lit ? lit.has(e.finding.id) : e.finding.decision === activeDecision)
+        );
         const isLit = (e?: EvaluatedFinding) =>
           e !== undefined &&
           (lit ? lit.has(e.finding.id) : activeDecision === e.finding.decision);

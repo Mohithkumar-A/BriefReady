@@ -98,7 +98,13 @@ export function mergeImported(
       continue;
     }
     const next = twin
-      ? { ...clean, id: makeId("proj"), title: `${clean.title} (opened copy)` }
+      ? {
+          ...clean,
+          id: makeId("proj"),
+          title: `${clean.title} (opened copy)`,
+          // The links stay with the original: deleting a copy must not close them.
+          clientLinks: clean.clientLinks.map((l) => ({ ...l, ownerKey: undefined })),
+        }
       : clean;
     projects.unshift(next);
     firstId ??= next.id;

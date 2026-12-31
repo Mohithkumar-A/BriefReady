@@ -74,20 +74,17 @@ describe("answers collected from a client link", () => {
     expect(saved().clientLinks[0].clientNote).toContain("requested a call");
   });
 
-  it("count for both topics of a joined question", () => {
+  it("keep the two topics of a joined question apart", () => {
     const p = open({ questionDecisions: ["goal_audience"], joined: { goal_audience: "features" } });
     applyClientAnswers(p.id, link.id, {
-      answers: [{ decision: "goal_audience", text: "Families, to book a visit" }],
+      answers: [{ decision: "goal_audience", text: "Local families" }],
       callRequested: true,
       submittedAt: "2026-12-31T10:00:00.000Z",
     });
     const d = deriveProject(saved());
-    for (const id of ["goal_audience", "features"]) {
-      expect(decision(d, id)).toMatchObject({
-        briefLine: "Families, to book a visit", sourceBadge: "Confirmed by the client",
-      });
-    }
-    expect(saved().choices.some((c) => c.type === "route_to_call")).toBe(false);
+    expect(decision(d, "goal_audience").briefLine).toBe("Local families");
+    expect(decision(d, "features").status).toBe("missing");
+    expect(saved().choices.some((c) => c.type === "route_to_call" && c.decision === "features")).toBe(true);
   });
 
   it("stay when the answered link is deleted, and the round stays finished", () => {
@@ -156,9 +153,9 @@ describe("reading a message", () => {
       ...s,
       projects: [withChoice(p, { type: "edit_brief_line", decision: "deliverable", text: "An app" })],
     }));
-    expect(addFindings(p.id, id, [{ ...say("website", "deliverable"), reading: "stated" }])).toBe(1);
+    expect(addFindings(p.id, id, { added: [{ ...say("website", "deliverable"), reading: "stated" }], doubted: [] })).toBe(1);
     expect(decision(deriveProject(saved()), "deliverable")).toMatchObject({ briefLine: "An app", conflict: null });
-    expect(addFindings("gone", id, [])).toBeNull();
+    expect(addFindings("gone", id, { added: [], doubted: [] })).toBeNull();
   });
 
   it("falls back to the word lists on any failure or empty result", async () => {

@@ -121,8 +121,9 @@ describe("dates, amounts and other jobs", () => {
     expect(decision(review("I need a website for my coffee shop"), "deliverable").briefLine).toBe("website");
   });
 
-  it("judges a repeated phrase where it stands", () => {
+  it("asks when the same thing is turned down and wanted", () => {
     const d = decision(review("We don't need payments now. For members we need payments."), "features");
-    expect(d.activeFindings.map((e) => e.outcome)).toEqual(["ruled_out", "confirmed"]);
+    expect(d.status).toBe("unclear");
+    expect(d.conflict).toMatchObject({ findingA: { quote: "payments" }, findingB: { quote: "no payments" } });
   });
 });

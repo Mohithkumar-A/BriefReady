@@ -5,6 +5,7 @@ import { linkApi } from "@/lib/api";
 import { Project } from "@/lib/schema";
 import { applyClientAnswers } from "./useProjectActions";
 
+const gone = new Set<string>();
 const OFTEN = 15_000;
 const SELDOM = 60_000;
 const OFTEN_FOR = 10 * 60_000;
@@ -16,7 +17,7 @@ const OFTEN_FOR = 10 * 60_000;
 export function useClientAnswers(project: Project, watching: boolean, say: (text: string) => void) {
   const waiting = project.clientLinks
     .filter((l) => l.ownerKey && !l.submittedAt && !l.revokedAt)
-    .map((l) => `${l.id} ${l.ownerKey} ${l.expiresAt}`)
+    .map((l) => `${l.id} ${l.ownerKey}`)
     .join("\n");
   const projectId = project.id;
 
@@ -33,10 +34,12 @@ export function useClientAnswers(project: Project, watching: boolean, say: (text
       clearTimeout(timer);
       if (document.visibilityState === "visible") {
         for (const entry of waiting.split("\n")) {
-          const [linkId, key, expiresAt] = entry.split(" ");
-          if (Date.parse(expiresAt) < Date.now()) continue;
+          const [linkId, key] = entry.split(" ");
+          // Erased from the server: there is nothing left to look for.
+          if (gone.has(key)) continue;
           try {
             const results = await linkApi.results(key);
+            if (results.state === "gone") gone.add(key);
             if (results.state === "answered" && applyClientAnswers(projectId, linkId, results)) {
               say("Your client sent their answers");
             }

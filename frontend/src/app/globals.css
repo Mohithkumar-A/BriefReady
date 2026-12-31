@@ -1017,8 +1017,19 @@ dialog.overlay[open]::backdrop {
     overflow-wrap: anywhere;
   }
 
-  .br-keep-together {
+  .br-keep-together,
+  .br-print-sheet li {
     break-inside: avoid;
+  }
+
+  /* Lines between rows stay straight on paper, and an unused box leaves no gap. */
+  .br-print-sheet .br-keep-together,
+  .br-print-sheet section > div {
+    border-radius: 0 !important;
+  }
+
+  .br-print-sheet .br-editable:empty {
+    display: none;
   }
 
   h2,
@@ -1035,6 +1046,15 @@ dialog.overlay[open]::backdrop {
     background: #ffffff !important;
     color: #111111 !important;
     color-scheme: light !important;
+  }
+
+  /* Hints for typing are for the screen only. */
+  .br-editable:empty::before {
+    content: none !important;
+  }
+
+  .br-print-sheet ::placeholder {
+    color: transparent !important;
   }
 
   .br-print-if-open:not([open]) {

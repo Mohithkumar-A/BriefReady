@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.1 (2027-01-01)
+
+A full pass of bug finding and fixing.
+
+- **The line on Check** now joins every lit sentence to the open point, scrolls to the words when they are out of view, and no longer crosses the text.
+- **Reading:** fewer wrong "confirmed" points. Doubts, "maybe later", prices the client charges and "not needed" are read more carefully. Page lists, page ranges, crores and more ways of naming the approver are understood.
+- **Clashes:** a yes and a no to the same thing is shown as a clash. Clashes are listed under "Needed before you quote", as in the brief. A client's "not sure" stays open.
+- **AI reading** can also question a point the built-in reader was too sure of.
+- **Nothing typed is lost** when leaving the brief, moving between points or using two tabs.
+- **Client link:** two topics in one question get a box each.
+- **Brief:** nothing is listed twice. On paper, rows stay whole, empty fields say "To be confirmed" and typing hints are not printed.
+- Undo is no longer pushed away by other messages, and project names read better.
+
 ## 2.2.0 (2026-12-31)
 
 - **Friendlier client questions.** AI rewords the questions; rules decide what is asked. A question that adds a number, a name or advice, or drops the client's own words, is not used. The original words are one tap away.
