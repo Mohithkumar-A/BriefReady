@@ -23,7 +23,8 @@ function findPart(at: string[]): HTMLElement | null {
 function coveredTop(part: HTMLElement): number {
   let low = 0;
   for (const bar of document.querySelectorAll<HTMLElement>("header, [data-tour-bar]")) {
-    if (bar.contains(part) || getComputedStyle(bar).position !== "sticky") continue;
+    // A bar of a screen that lies underneath covers nothing.
+    if (bar.closest("[inert]") || bar.contains(part) || getComputedStyle(bar).position !== "sticky") continue;
     const r = bar.getBoundingClientRect();
     if (r.height > 0 && r.top < 140) low = Math.max(low, r.bottom);
   }
@@ -35,12 +36,15 @@ const PAD = 8;
 /** The part's place on the screen, with a little air, and only what can be seen of it. */
 function windowOn(part: HTMLElement, air: number): Box {
   const r = part.getBoundingClientRect();
-  const top = coveredTop(part);
+  // Only what its own scrolling column shows of it.
+  const column = columnOf(part)?.getBoundingClientRect();
+  const top = Math.max(coveredTop(part), column?.top ?? 0);
+  const foot = Math.min(window.innerHeight, column?.bottom ?? Infinity);
   return {
     left: Math.max(3, r.left - air),
     right: Math.min(window.innerWidth - 3, r.right + air),
     top: Math.max(top + 3, r.top - air),
-    bottom: Math.min(window.innerHeight - 3, r.bottom + air),
+    bottom: Math.min(foot - 3, r.bottom + air),
   };
 }
 
@@ -54,7 +58,13 @@ function columnOf(part: HTMLElement): HTMLElement | null {
 
 /** Brings a part into view with room for the note beside it. */
 function bringIntoView(part: HTMLElement, noteHeight: number) {
-  columnOf(part)?.scrollTo({ top: part.offsetTop, behavior: "instant" });
+  const column = columnOf(part);
+  if (column) {
+    column.scrollTo({
+      top: column.scrollTop + part.getBoundingClientRect().top - column.getBoundingClientRect().top - 14,
+      behavior: "instant",
+    });
+  }
   const r = part.getBoundingClientRect();
   const top = coveredTop(part);
   const room = noteHeight + 84;

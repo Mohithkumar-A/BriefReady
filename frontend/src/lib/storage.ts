@@ -87,6 +87,9 @@ export function mergeImported(
     const clean: Project = {
       ...incoming,
       briefSummary: incoming.briefSummary && sanitizeHtml(incoming.briefSummary),
+      lineFormats:
+        incoming.lineFormats &&
+        Object.fromEntries(Object.entries(incoming.lineFormats).map(([id, html]) => [id, sanitizeHtml(html)])),
       briefSections: incoming.briefSections?.map((s) => ({
         ...s,
         body: sanitizeHtml(s.body),

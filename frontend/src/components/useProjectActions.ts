@@ -357,9 +357,19 @@ export function useProjectActions(projectId: string) {
       },
 
       updateDetails(
-        patch: Partial<Pick<Project, "title" | "clientName" | "preparedBy" | "briefSummary">>
+        patch: Partial<Pick<Project, "title" | "clientName" | "preparedBy" | "briefSummary" | "paperStyle">>
       ) {
         change(projectId, (p) => ({ ...p, ...patch }));
+      },
+
+      /** Keeps how a line looks. Empty means plain. */
+      formatLine(decision: string, html: string) {
+        change(projectId, (p) => {
+          const lineFormats = { ...p.lineFormats };
+          if (html) lineFormats[decision] = html;
+          else delete lineFormats[decision];
+          return { ...p, lineFormats };
+        });
       },
 
       addSection(): string {

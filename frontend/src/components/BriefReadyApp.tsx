@@ -436,6 +436,7 @@ function StepPage({
       onUpdateBriefSection={actions.updateSection}
       onDeleteBriefSection={(id) => say("Section deleted", actions.deleteSection(id))}
       onEditBriefLine={actions.editLine}
+      onFormatBriefLine={actions.formatLine}
       onReopen={(decision) => actions.setStatus(decision, "unclear")}
       onToggleChecklist={actions.tick}
       onAddChecklistItem={actions.addTask}
@@ -443,6 +444,7 @@ function StepPage({
         saveFile(project);
         say("Project saved as a file");
       }}
+      onPaperStyle={(paperStyle) => actions.updateDetails({ paperStyle })}
       onOpenAsk={() => onGo("ask")}
       onToast={say}
     />

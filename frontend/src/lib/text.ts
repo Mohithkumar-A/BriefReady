@@ -105,6 +105,20 @@ export function daySpan(quote: string, writtenAt: string): [Date, Date] | null {
   return null;
 }
 
+/** Long text in parts that fit on a page, cut between sentences or words. */
+export function chunks(text: string, most = 700): string[] {
+  const out: string[] = [];
+  let rest = text.trim();
+  while (rest.length > most) {
+    const part = rest.slice(0, most);
+    const at = Math.max(part.lastIndexOf(". "), part.lastIndexOf("? "), part.lastIndexOf("! "));
+    const cut = at > most * 0.5 ? at + 1 : part.lastIndexOf(" ") > 0 ? part.lastIndexOf(" ") : most;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  return rest ? [...out, rest] : out;
+}
+
 /** Joins ["a", "b", "c"] as "a, b and c" without repeating contained phrases. */
 export function joinPhrases(items: string[]): string {
   const kept = distinctPhrases(items);

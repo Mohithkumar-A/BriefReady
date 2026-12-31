@@ -1,4 +1,5 @@
 import { DecisionView, DerivedProject, Project } from "./schema";
+import { formatFor, htmlToMarkdown } from "./html";
 import { joinPhrases } from "./text";
 
 export function formatQuestionsForClient(
@@ -79,7 +80,7 @@ export function atAGlance(derived: DerivedProject): { summary: string; open: str
   };
 }
 
-function decisionLine(d: DecisionView): string {
+function decisionLine(d: DecisionView, html?: string): string {
   if (d.status !== "confirmed") {
     return `- **${d.title}:** To be confirmed (${openLineNote(d)})`;
   }
@@ -95,7 +96,12 @@ function decisionLine(d: DecisionView): string {
     d.alsoUnclear.length > 0
       ? `\n  - Mentioned but not settled: ${quoted(d.alsoUnclear)}`
       : "";
-  return `- **${d.title}:** ${d.briefLine}${proof}${maybe}`;
+  const styled = formatFor(d.briefLine, html);
+  const words = styled ? htmlToMarkdown(styled) : d.briefLine;
+  if (/(?:^|\n)- /.test(words)) {
+    return `- **${d.title}:**${proof}\n${words.split("\n").map((l) => `  ${l}`).join("\n")}${maybe}`;
+  }
+  return `- **${d.title}:** ${words}${proof}${maybe}`;
 }
 
 /** The whole brief as Markdown, in the same order as the page. */
@@ -140,7 +146,7 @@ export function formatBriefMarkdown(
     out.push(
       "",
       ...rows.flatMap((d) => {
-        const line = decisionLine(d);
+        const line = decisionLine(d, project.lineFormats?.[d.id]);
         if (d.id !== "look_and_feel") return [line];
         const { liked, disliked } = derived.visualTraits;
         const extras: string[] = [];

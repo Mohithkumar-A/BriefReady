@@ -1,5 +1,5 @@
 /** What the walkthrough says on each screen, and what it points at. */
-export type Screen = "start" | "check" | "ask" | "reply" | "call" | "brief";
+export type Screen = "start" | "check" | "ask" | "reply" | "call" | "brief" | "export";
 
 export interface TourStep {
   /** The first visible match is pointed at. A step with nothing on the page is left out. */
@@ -70,8 +70,17 @@ export const TOURS: Record<Screen, { name: string; steps: TourStep[] }> = {
       { at: tour("excluded"), title: "What is not included", text: "Only things your client said no to, or that you left out." },
       { at: tour("checklist"), title: "Your checklist", text: "Tick things off as you hand them over. You can add your own." },
       { at: tour("edit-tools"), title: "Make it yours", text: "Add a section, style your text, or switch the page to dark." },
-      { at: tour("share"), title: "Share the brief", text: "Print it, save it as a PDF, or copy the text. Open points can go to your client from here too." },
+      { at: tour("share"), title: "Share the brief", text: "Save it as a PDF in one of six looks, or copy the text. Open points can go to your client from here too." },
       { at: tour("sign"), title: "Agree on it", text: "Print the brief and sign here together, before the work starts." },
+    ],
+  },
+  export: {
+    name: "Save as PDF",
+    steps: [
+      { at: tour("templates"), title: "Pick a look", text: "Each small picture is your own brief." },
+      { at: tour("paper-colours"), title: "Make it yours", text: "Choose a colour and a background, and add your logo." },
+      { at: tour("paper-parts"), title: "Decide what goes in", text: "Leave out what your client does not need to see." },
+      { at: tour("save-pdf"), title: "Save it", text: "Your print window opens. Choose Save as PDF there." },
     ],
   },
 };

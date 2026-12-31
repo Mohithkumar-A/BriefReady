@@ -1,0 +1,743 @@
+/* The step after the brief: controls on one side, real A4 pages on the other. */
+.export-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 23rem minmax(0, 1fr);
+  background: var(--bg);
+  color: var(--text);
+  animation: export-in 260ms var(--ease-out) backwards;
+}
+
+@keyframes export-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.export-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-rail);
+}
+
+.export-side {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  align-content: start;
+  gap: 1.6rem;
+  padding: 1.25rem 1.25rem 2.5rem;
+  border-right: 1px solid var(--border);
+}
+
+.export-pair {
+  display: grid;
+  gap: 1.4rem;
+}
+
+.export-label {
+  margin-bottom: 0.6rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.export-looks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem 0.75rem;
+}
+
+.export-look {
+  cursor: pointer;
+}
+
+.export-thumb {
+  display: block;
+  position: relative;
+  aspect-ratio: 210 / 250;
+  margin-bottom: 0.45rem;
+  overflow: hidden;
+  border-radius: 7px;
+  outline: 1px solid var(--border-strong);
+  background: #fff;
+  transition:
+    outline-color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.export-look:hover .export-thumb {
+  transform: translateY(-2px);
+}
+
+.export-look:has(:checked) .export-thumb {
+  outline: 3px solid var(--accent);
+}
+
+.export-look:has(:focus-visible) .export-thumb,
+.export-chip:has(:focus-visible),
+.export-dot:has(:focus-visible) {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent-light);
+}
+
+.paper-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  zoom: 0.132;
+  pointer-events: none;
+}
+
+.export-dot {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.export-dot span {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  outline: 1px solid var(--border-strong);
+  outline-offset: 0;
+}
+
+.export-dot:has(:checked) span {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 4px;
+}
+
+.export-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out);
+}
+
+.export-chip:hover {
+  background: var(--surface-hover);
+}
+
+.export-chip:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-light);
+}
+
+.export-desk {
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg) radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px) 0 0 / 22px 22px;
+}
+
+.export-pages {
+  width: 210mm;
+  margin: 0 auto;
+  padding: 44px 0 72px;
+}
+
+@media (max-width: 1023px) {
+  .export-root {
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .export-bar {
+    gap: 0.4rem;
+    padding: 0.4rem 0.75rem;
+  }
+
+  .export-side {
+    max-height: 46dvh;
+    gap: 1.1rem;
+    padding: 0.9rem 0.9rem 1.2rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .export-looks {
+    display: flex;
+    gap: 0.75rem;
+    margin: 0 -0.9rem;
+    padding: 4px 0.9rem 0.35rem;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+  }
+
+  .export-look {
+    flex: 0 0 6.6rem;
+    scroll-snap-align: center;
+  }
+}
+
+/* ---------- The paper ---------- */
+.paper {
+  --p-bg: #ffffff;
+  --p-ink: #17171a;
+  --p-soft: #55555c;
+  --p-line: rgba(23, 23, 26, 0.16);
+  --p-well: #f4f4f2;
+  --p-accent: var(--pa-deep);
+  --p-on: #ffffff;
+  --p-clash: #a32a1c;
+  --p-mark: color-mix(in srgb, var(--p-accent) 15%, transparent);
+  color: var(--p-ink);
+  font: 400 13.5px / 1.5 var(--font-geist-sans), "Segoe UI", sans-serif;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.paper-page {
+  position: relative;
+  display: flex;
+  box-sizing: border-box;
+  width: 210mm;
+  min-height: 296.8mm;
+  overflow: hidden;
+  background-color: var(--p-bg);
+}
+
+.export-pages .paper-page + .paper-page {
+  margin-top: 28px;
+}
+
+.export-pages .paper-page {
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.45);
+}
+
+.paper-body {
+  flex: 1;
+  min-width: 0;
+  padding: 17mm 18mm 21mm;
+}
+
+.paper-measure {
+  position: absolute;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.paper-measure .paper-page,
+.paper-measure .paper-body {
+  height: 296.8mm;
+}
+
+/* Keeps the space above and below a piece inside it, so that it is measured too. */
+.paper-piece {
+  display: flow-root;
+}
+
+.paper-bg-dots .paper-page {
+  background-image: radial-gradient(var(--p-mark) 1.1px, transparent 1.2px);
+  background-size: 16px 16px;
+}
+
+.paper-bg-grid .paper-page {
+  background-image: linear-gradient(var(--p-mark) 0.6px, transparent 0.7px), linear-gradient(90deg, var(--p-mark) 0.6px, transparent 0.7px);
+  background-size: 26px 26px;
+}
+
+.paper-bg-glow .paper-page {
+  background-image:
+    radial-gradient(130mm 100mm at 100% 0, color-mix(in srgb, var(--p-accent) 20%, transparent), transparent),
+    radial-gradient(120mm 90mm at 0 100%, color-mix(in srgb, var(--p-accent) 13%, transparent), transparent);
+}
+
+.paper h1 {
+  font-size: 33px;
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.paper-logo {
+  display: block;
+  max-width: 46mm;
+  max-height: 17mm;
+  margin-bottom: 7mm;
+  object-fit: contain;
+}
+
+.paper-kind {
+  display: flex;
+  justify-content: space-between;
+  gap: 10mm;
+  margin-bottom: 2.5mm;
+  color: var(--p-accent);
+  font-weight: 600;
+}
+
+.paper-kind span + span {
+  color: var(--p-soft);
+  font-weight: 500;
+}
+
+.paper-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3mm 14mm;
+  margin-top: 5mm;
+}
+
+.paper-facts dt {
+  color: var(--p-soft);
+  font-size: 12px;
+}
+
+.paper-facts dd {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.paper-head {
+  padding-bottom: 6mm;
+}
+
+.paper-glance {
+  padding: 3.6mm 4.5mm;
+  border-radius: 8px;
+  background: var(--p-well);
+}
+
+.paper-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 2.4mm;
+  margin: 7mm 0 1.5mm;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.012em;
+}
+
+.paper-heading small {
+  color: var(--p-soft);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.paper-number {
+  color: var(--p-accent);
+}
+
+.paper-row {
+  display: grid;
+  grid-template-columns: 42mm minmax(0, 1fr);
+  gap: 6mm;
+  padding: 2.5mm 0;
+  border-top: 1px solid var(--p-line);
+}
+
+.paper h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.paper-value,
+.paper-rich,
+.paper-out,
+.paper-check,
+.paper-quiet,
+.paper-note {
+  overflow-wrap: anywhere;
+}
+
+.is-open .paper-value {
+  color: var(--p-soft);
+  font-style: italic;
+}
+
+.paper-note {
+  margin-top: 0.4mm;
+  color: var(--p-soft);
+  font-size: 12px;
+  line-height: 1.42;
+}
+
+.is-clash .paper-note {
+  color: var(--p-clash);
+}
+
+.paper-rich ul,
+.paper-rich ol {
+  padding-left: 5mm;
+}
+
+.paper-rich ul {
+  list-style: disc;
+}
+
+.paper-rich ol {
+  list-style: decimal;
+}
+
+.paper-free {
+  padding: 0.7mm 0;
+}
+
+.paper-out {
+  padding: 1.7mm 0;
+  border-top: 1px solid var(--p-line);
+}
+
+.paper-out span,
+.paper-quiet {
+  color: var(--p-soft);
+}
+
+.paper-quiet {
+  padding: 0.7mm 0;
+}
+
+.paper-check {
+  display: grid;
+  grid-template-columns: 15px 1fr;
+  gap: 3mm;
+  align-items: start;
+  padding: 1.35mm 0;
+  border-top: 1px solid var(--p-line);
+}
+
+.paper-check > span {
+  display: grid;
+  width: 15px;
+  height: 15px;
+  margin-top: 2.5px;
+  place-items: center;
+  border: 1.5px solid var(--p-accent);
+  border-radius: 4px;
+}
+
+.paper-check .is-done {
+  background: var(--p-accent);
+  color: var(--p-on);
+}
+
+.paper-sign {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12mm;
+  padding-top: 8mm;
+}
+
+.paper-sign p {
+  padding-top: 8mm;
+  border-bottom: 1px solid var(--p-soft);
+  color: var(--p-soft);
+  font-size: 12px;
+}
+
+.paper-sign p + p {
+  padding-top: 4.5mm;
+}
+
+.paper-foot {
+  position: absolute;
+  right: 18mm;
+  bottom: 9mm;
+  left: 18mm;
+  display: flex;
+  justify-content: space-between;
+  gap: 8mm;
+  color: var(--p-soft);
+  font-size: 11.5px;
+}
+
+.paper-foot span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paper-foot span + span {
+  flex-shrink: 0;
+}
+
+/* Cream and gold: the app's own paper, with the headings on a band. */
+.look-cream {
+  --p-bg: #f8f6f1;
+  --p-well: color-mix(in srgb, var(--pa-light) 34%, #f8f6f1);
+}
+
+.look-cream .paper-heading {
+  padding: 1.7mm 3.4mm;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--pa-light) 38%, #f8f6f1);
+}
+
+.look-cream .paper-heading + *,
+.look-cream .paper-row,
+.look-cream .paper-check,
+.look-cream .paper-out {
+  margin-inline: 3.4mm;
+}
+
+/* Midnight. */
+.look-midnight {
+  --p-bg: #0d0d10;
+  --p-ink: #f3f2ee;
+  --p-soft: #b0afab;
+  --p-line: rgba(255, 255, 255, 0.17);
+  --p-well: #1b1b20;
+  --p-accent: var(--pa-light);
+  --p-on: #0d0d10;
+  --p-clash: #ff9d8f;
+}
+
+.look-midnight h1 {
+  color: var(--p-accent);
+}
+
+/* Bold cover. */
+.paper-cover {
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 22mm 20mm;
+  background-color: var(--pa-deep);
+  background-image: none !important;
+  color: #ffffff;
+}
+
+.paper-cover p {
+  font-size: 19px;
+}
+
+.paper-cover h1 {
+  margin: 3mm 0 6mm;
+  font-size: 74px;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.paper-cover .paper-facts {
+  gap: 4mm 18mm;
+  margin: 0;
+  padding-top: 7mm;
+  border-top: 1px solid rgba(255, 255, 255, 0.38);
+  font-size: 16px;
+}
+
+.paper-cover .paper-facts dt {
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.paper-cover-status {
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.paper-bg-dots .paper-cover {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.2) 1.2px, transparent 1.3px) !important;
+}
+
+.paper-bg-grid .paper-cover {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.13) 0.7px, transparent 0.8px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.13) 0.7px, transparent 0.8px) !important;
+}
+
+.paper-bg-glow .paper-cover {
+  background-image: radial-gradient(170mm 150mm at 100% 0, color-mix(in srgb, var(--pa-light) 62%, transparent), transparent) !important;
+}
+
+.look-cover .paper-heading {
+  font-size: 21px;
+}
+
+.look-cover .paper-number {
+  font-size: 30px;
+  letter-spacing: -0.03em;
+}
+
+/* Side panel. */
+.paper-page > .paper-panel {
+  flex: 0 0 56mm;
+  padding: 17mm 8mm;
+  background: var(--pa-deep);
+  color: #ffffff;
+}
+
+.paper-page > .paper-panel + .paper-body {
+  padding-inline: 12mm 13mm;
+}
+
+.paper-page > .paper-panel ~ .paper-foot {
+  right: 13mm;
+  left: 68mm;
+}
+
+.paper-page > .paper-panel .paper-facts {
+  display: grid;
+  gap: 5mm;
+  margin: 0;
+}
+
+.paper-page > .paper-panel dt {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.paper-panel-title {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.paper-page > .paper-panel ol {
+  display: grid;
+  gap: 2.6mm;
+  margin-top: 13mm;
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.paper-page > .paper-panel li {
+  padding-left: 3.4mm;
+  border-left: 2px solid rgba(255, 255, 255, 0.28);
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.paper-page > .paper-panel .is-here {
+  border-color: #ffffff;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.look-panel .paper-row {
+  grid-template-columns: 33mm minmax(0, 1fr);
+  gap: 4mm;
+}
+
+.look-panel .paper-sign {
+  gap: 8mm;
+}
+
+/* Letter. */
+.look-letter {
+  --p-bg: #fffefb;
+  --p-well: transparent;
+  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  font-size: 14px;
+}
+
+.look-letter .paper-body {
+  padding-inline: 25mm;
+}
+
+.look-letter .paper-foot {
+  right: 25mm;
+  left: 25mm;
+}
+
+.look-letter .paper-head {
+  text-align: center;
+}
+
+.look-letter .paper-logo {
+  margin-inline: auto;
+}
+
+.look-letter .paper-kind {
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.look-letter h1 {
+  font-size: 35px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.look-letter .paper-facts {
+  justify-content: center;
+}
+
+.look-letter .paper-glance {
+  padding: 4mm 0;
+  border-top: 1px solid var(--p-accent);
+  border-bottom: 1px solid var(--p-accent);
+  border-radius: 0;
+}
+
+.look-letter .paper-heading {
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.look-letter .paper-row {
+  grid-template-columns: 38mm minmax(0, 1fr);
+  border-top: 0;
+  padding: 1.6mm 0;
+}
+
+/* A logo is drawn for white paper, so it gets some on dark areas. */
+.look-midnight .paper-logo,
+.paper-page.paper-cover .paper-logo,
+.paper-page > .paper-panel .paper-logo {
+  box-sizing: content-box;
+  padding: 2.5mm;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.paper-page > .paper-panel .paper-logo {
+  max-width: 35mm;
+}
+
+.paper-page.paper-cover .paper-logo {
+  align-self: flex-start;
+}
+
+@media print {
+  html.exporting body > :not(.export-root),
+  html.exporting .export-ui,
+  html.exporting .paper-measure {
+    display: none !important;
+  }
+
+  html.exporting .export-root,
+  html.exporting .export-desk,
+  html.exporting .export-pages {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    background: none;
+    zoom: 1 !important;
+    animation: none;
+  }
+
+  html.exporting .export-pages .paper-page {
+    margin: 0;
+    box-shadow: none;
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  html.exporting .export-pages .paper-page:last-child {
+    break-after: auto;
+  }
+}

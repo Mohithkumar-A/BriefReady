@@ -17,9 +17,10 @@ import {
 } from "lucide-react";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { atAGlance, BRIEF_SECTIONS, clientIsSpeaking, formatBriefMarkdown, saysTheQuote } from "@/lib/format";
-import { htmlToMarkdown, sanitizeHtml } from "@/lib/html";
+import { formatFor, htmlToLine, htmlToMarkdown, sanitizeHtml } from "@/lib/html";
 import { valuesDisagree } from "@/lib/rules";
-import { BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
+import { BriefSection, DecisionView, DerivedProject, PaperStyle, Project } from "@/lib/schema";
+import { ExportStudio } from "./ExportStudio";
 
 /** What a field shows on paper, where it wraps like ordinary text. */
 function PrintedText({
@@ -121,6 +122,188 @@ function GrowingField({
   );
 }
 
+/** Pasted text keeps bold, italic and lists, and nothing else. */
+function pasteClean(e: React.ClipboardEvent) {
+  e.preventDefault();
+  const html = e.clipboardData.getData("text/html");
+  if (html) document.execCommand("insertHTML", false, sanitizeHtml(html));
+  else document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+}
+
+const asHtml = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const STYLED = /<(?:b|strong|i|em|u|ul|ol)\b/i;
+
+/** One line of the brief. It can be bold, italic or a list, and its words stay plain text for the rest of the app. */
+function RichLine({
+  value,
+  html,
+  onChange,
+  onCommit,
+  onFormat,
+  placeholder,
+  printEmpty,
+  className = "",
+  style,
+  ...rest
+}: {
+  value: string;
+  html: string | undefined;
+  onChange: (text: string) => void;
+  onCommit: () => void;
+  onFormat: (html: string) => void;
+  placeholder: string;
+  printEmpty: string;
+  className?: string;
+  style?: React.CSSProperties;
+  id: string;
+  "aria-label": string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const saved = formatFor(value, html);
+
+  // Changes from elsewhere, such as Undo, are shown. What is being typed stays as it is.
+  useLayoutEffect(() => {
+    const field = ref.current;
+    if (!field) return;
+    const same = htmlToLine(field.innerHTML) === value.replace(/\s+/g, " ").trim();
+    if (same && (field === document.activeElement || sanitizeHtml(field.innerHTML) === (saved ?? asHtml(value)))) return;
+    field.innerHTML = saved ?? asHtml(value);
+  }, [value, saved]);
+
+  function commit() {
+    const field = ref.current;
+    if (!field) return;
+    if (!field.textContent?.trim()) field.innerHTML = "";
+    const now = sanitizeHtml(field.innerHTML);
+    const next = STYLED.test(now) ? now : "";
+    if (next !== (saved ?? "")) onFormat(next);
+    onCommit();
+  }
+  useSaveOnLeave(commit);
+
+  return (
+    <>
+      <div
+        ref={ref}
+        contentEditable
+        suppressContentEditableWarning
+        role="textbox"
+        data-placeholder={placeholder}
+        onInput={(e) => {
+          const field = e.currentTarget;
+          if (!field.textContent?.trim() && !field.querySelector("li")) field.innerHTML = "";
+          onChange(htmlToLine(field.innerHTML));
+        }}
+        onPaste={pasteClean}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          // Enter starts the next bullet in a list, and finishes any other line.
+          const at = window.getSelection()?.anchorNode;
+          const item = (at instanceof Element ? at : at?.parentElement)?.closest("li");
+          if (item?.textContent?.trim()) return;
+          e.preventDefault();
+          if (item && item.parentElement!.children.length > 1) item.remove();
+          e.currentTarget.blur();
+        }}
+        className={`br-editable outline-none ${className}`}
+        style={style}
+        {...rest}
+      />
+      {value.trim() === "" && (
+        <PrintedText className={className} style={style}>
+          {printEmpty}
+        </PrintedText>
+      )}
+    </>
+  );
+}
+
+const FORMATS = [
+  { command: "bold", label: "Bold", Icon: Bold },
+  { command: "italic", label: "Italic", Icon: Italic },
+  { command: "insertUnorderedList", label: "Bullet list", Icon: List },
+] as const;
+
+const fieldAt = (node: Node | null | undefined) =>
+  (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(".br-editable") ?? null;
+
+/** Bold, italic and bullets for the chosen words, or for the whole line when none are chosen. */
+function FormatButtons({ onToast }: { onToast: (msg: string) => void }) {
+  const [on, setOn] = useState<string>("");
+  /** The last place in the brief that was used, for people who reach the buttons by keyboard. */
+  const place = useRef<Range | null>(null);
+
+  useEffect(() => {
+    const look = () => {
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || !fieldAt(selection.anchorNode)) {
+        if (!fieldAt(document.activeElement)) setOn("");
+        return;
+      }
+      place.current = selection.getRangeAt(0).cloneRange();
+      setOn(FORMATS.filter((f) => document.queryCommandState(f.command)).map((f) => f.command).join());
+    };
+    document.addEventListener("selectionchange", look);
+    return () => document.removeEventListener("selectionchange", look);
+  }, []);
+
+  function apply(command: string, label: string) {
+    const selection = window.getSelection();
+    if (!selection) return;
+    if (!fieldAt(selection.anchorNode)) {
+      const field = place.current && fieldAt(place.current.startContainer);
+      if (!field?.isConnected) {
+        onToast(`Click a line of the brief first, then ${label}`);
+        return;
+      }
+      field.focus();
+      selection.removeAllRanges();
+      selection.addRange(place.current!);
+    }
+    const field = fieldAt(selection.anchorNode)!;
+    const caretOnly = selection.isCollapsed && command !== "insertUnorderedList" && field.textContent?.trim();
+    if (caretOnly) {
+      const at = selection.anchorNode;
+      const block = (at instanceof Element ? at : at?.parentElement)?.closest("li, p, div");
+      selection.selectAllChildren(block && field.contains(block) ? block : field);
+    }
+    document.execCommand(command);
+    if (caretOnly) selection.collapseToEnd();
+    setOn(FORMATS.filter((f) => document.queryCommandState(f.command)).map((f) => f.command).join());
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="Text format"
+      className="inline-flex items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5"
+    >
+      {FORMATS.map(({ command, label, Icon }) => {
+        const active = on.split(",").includes(command);
+        return (
+          <button
+            key={command}
+            type="button"
+            // The words stay chosen while the button is pressed.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => apply(command, label)}
+            title={label}
+            aria-label={label}
+            aria-pressed={active}
+            className={`br-press br-btn-ghost inline-flex items-center justify-center rounded-[6px] p-1.5 max-sm:min-w-11 ${
+              active ? "bg-[var(--accent-soft)] text-[var(--accent-light)]" : "text-[var(--text-sec)]"
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" strokeWidth={2} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function RichEditable({
   html,
   placeholder,
@@ -165,13 +348,7 @@ function RichEditable({
       aria-multiline="true"
       aria-label={label}
       data-placeholder={placeholder}
-      onPaste={(e) => {
-        // Pasted text keeps bold, italic and lists, and nothing else.
-        e.preventDefault();
-        const html = e.clipboardData.getData("text/html");
-        if (html) document.execCommand("insertHTML", false, sanitizeHtml(html));
-        else document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
-      }}
+      onPaste={pasteClean}
       onBlur={save}
       className={`br-editable outline-none ${className ?? ""}`}
       style={style}
@@ -201,17 +378,21 @@ function SectionHeading({ n }: { n: number }) {
 function BriefFieldRow({
   d,
   draftValue,
+  html,
   isFirst,
   visualTraits,
   onChangeDraft,
   onCommit,
+  onFormat,
 }: {
   d: DecisionView;
+  html: string | undefined;
   draftValue: string | undefined;
   isFirst: boolean;
   visualTraits?: DerivedProject["visualTraits"];
   onChangeDraft: (id: string, val: string) => void;
   onCommit: (d: DecisionView) => void;
+  onFormat: (id: string, html: string) => void;
 }) {
   const isConflict = Boolean(d.conflict && !d.conflict.resolved);
   const isConfirmed = d.status === "confirmed";
@@ -272,16 +453,17 @@ function BriefFieldRow({
       </div>
 
       <div className="min-w-0">
-        <GrowingField
+        <RichLine
           id={`brief-${d.id}`}
-          name={`brief-${d.id}`}
           value={value}
+          html={html}
+          onFormat={(next) => onFormat(d.id, next)}
           aria-label={d.title}
           onChange={(v) => onChangeDraft(d.id, v)}
           onCommit={() => onCommit(d)}
           printEmpty="To be confirmed"
           placeholder={placeholder}
-          className="min-w-0 rounded-[4px] bg-transparent px-1 py-0.5 text-[14.5px] transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] placeholder:italic placeholder:text-[var(--doc-text-dim)] placeholder:opacity-100"
+          className="min-w-0 rounded-[4px] bg-transparent px-1 py-0.5 text-[14.5px] transition-colors duration-150 focus:bg-[var(--doc-focus-bg)] "
           style={{
             color: isOpen && !value ? "var(--doc-text-dim)" : "var(--doc-text-soft)",
           }}
@@ -384,10 +566,12 @@ export function BriefView({
   onUpdateBriefSection,
   onDeleteBriefSection,
   onEditBriefLine,
+  onFormatBriefLine,
   onReopen,
   onToggleChecklist,
   onAddChecklistItem,
   onExportJson,
+  onPaperStyle,
   onOpenAsk,
   onToast,
 }: {
@@ -403,10 +587,12 @@ export function BriefView({
   ) => void;
   onDeleteBriefSection: (id: string) => void;
   onEditBriefLine: (decisionId: string, text: string) => void;
+  onFormatBriefLine: (decisionId: string, html: string) => void;
   onReopen: (decisionId: string) => void;
   onToggleChecklist: (itemId: string, checked: boolean) => void;
   onAddChecklistItem: (label: string) => void;
   onExportJson: () => void;
+  onPaperStyle: (style: PaperStyle) => void;
   onOpenAsk: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -417,6 +603,7 @@ export function BriefView({
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
   const [newCheckItem, setNewCheckItem] = useState("");
   const [copied, setCopied] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
 
   const customSections: BriefSection[] = useMemo(
@@ -493,10 +680,6 @@ export function BriefView({
     };
   }, []);
 
-  function execFormat(cmd: string) {
-    document.execCommand(cmd, false);
-  }
-
   function handleChangeDraft(id: string, val: string) {
     setInlineDrafts((prev) => ({ ...prev, [id]: val }));
   }
@@ -572,6 +755,9 @@ export function BriefView({
   return (
     <div className="flex min-h-[calc(100vh-52px)] flex-col bg-[#070709]">
       <h1 className="sr-only">The brief</h1>
+      {exporting && (
+        <ExportStudio project={project} derived={derived} onStyle={onPaperStyle} onClose={() => setExporting(false)} />
+      )}
       {/* Calm, spacious action bar with BIG, obvious buttons for first-time judges */}
       <div data-tour-bar className="br-no-print z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm md:sticky md:top-[52px]">
         <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -586,48 +772,7 @@ export function BriefView({
               Add section
             </button>
 
-            <div
-              role="group"
-              aria-label="Text format"
-              className="hidden items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-well)] p-0.5 sm:inline-flex"
-            >
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  execFormat("bold");
-                }}
-                title="Bold selected text"
-                aria-label="Bold"
-                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
-              >
-                <Bold className="h-3.5 w-3.5" strokeWidth={2} />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  execFormat("italic");
-                }}
-                title="Italic selected text"
-                aria-label="Italic"
-                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
-              >
-                <Italic className="h-3.5 w-3.5" strokeWidth={2} />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  execFormat("insertUnorderedList");
-                }}
-                title="Bullet list"
-                aria-label="Bullet list"
-                className="br-press br-btn-ghost rounded-[6px] p-1.5 text-[var(--text-sec)]"
-              >
-                <List className="h-3.5 w-3.5" strokeWidth={2} />
-              </button>
-            </div>
+            <FormatButtons onToast={onToast} />
 
             <button
               type="button"
@@ -674,8 +819,8 @@ export function BriefView({
 
             <button
               type="button"
-              onClick={() => window.print()}
-              title="Prints cleanly on white paper without the dark toolbar"
+              onClick={() => setExporting(true)}
+              title="Pick a look, then print or save as a PDF"
               className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13.5px] font-medium text-[var(--text)]"
             >
               <Printer className="h-4 w-4" strokeWidth={1.75} />
@@ -870,6 +1015,8 @@ export function BriefView({
                     }
                     onChangeDraft={handleChangeDraft}
                     onCommit={handleCommitDraft}
+                    html={project.lineFormats?.[d.id]}
+                    onFormat={onFormatBriefLine}
                   />
                 ))}
               </div>
@@ -888,6 +1035,8 @@ export function BriefView({
                   isFirst={i === 0}
                   onChangeDraft={handleChangeDraft}
                   onCommit={handleCommitDraft}
+                  html={project.lineFormats?.[d.id]}
+                  onFormat={onFormatBriefLine}
                 />
               ))}
             </div>
@@ -932,6 +1081,8 @@ export function BriefView({
                   isFirst={i === 0}
                   onChangeDraft={handleChangeDraft}
                   onCommit={handleCommitDraft}
+                  html={project.lineFormats?.[d.id]}
+                  onFormat={onFormatBriefLine}
                 />
               ))}
             </div>
@@ -950,6 +1101,8 @@ export function BriefView({
                     isFirst={i === 0}
                     onChangeDraft={handleChangeDraft}
                     onCommit={handleCommitDraft}
+                    html={project.lineFormats?.[d.id]}
+                    onFormat={onFormatBriefLine}
                   />
                 ))}
               </div>
@@ -1164,7 +1317,7 @@ export function BriefView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => setExporting(true)}
               className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-[13.5px] font-medium text-[var(--text)]"
             >
               <Printer className="h-4 w-4" strokeWidth={1.75} />

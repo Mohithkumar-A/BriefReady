@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0 (2027-01-01)
+
+- **Save the brief in six looks:** Classic, Cream, Midnight, Bold cover, Side panel and Letter. "Print / PDF" opens a new step that shows the real A4 pages. Choose one of five colours and four backgrounds, add your own logo, and leave out what the client does not need. The choice is kept with the project.
+- Pages have numbers, colour reaches the edges, and no line is cut in half.
+- **Bold, italic and bullets work on every line of the brief,** by mouse, keyboard and on phones. They used to work only in the summary and in sections you add. The buttons show when they are on, and the copied text and the PDF keep the formatting.
+
 ## 2.4.1 (2027-01-01)
 
 - **A fairer accuracy test.** Ten new messages that were never used while building, and the same AI asked directly, for comparison. Over all 34 messages, 4.4% of confirmed points should not have been, against 16.5% for the AI on its own. On the ten new ones it was 10.8% against 20.9%.

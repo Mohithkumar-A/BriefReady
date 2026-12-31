@@ -952,6 +952,11 @@ dialog.overlay[open]::backdrop {
   pointer-events: none;
 }
 
+/* An open line of the brief: its hint leans, what is typed does not. */
+[id^="brief-"].br-editable:empty::before {
+  font-style: italic;
+}
+
 .br-editable ul {
   list-style: disc;
   padding-left: 1.25rem;

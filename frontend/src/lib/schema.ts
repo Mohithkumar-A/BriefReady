@@ -207,6 +207,19 @@ export const BriefSectionSchema = z.object({
 });
 export type BriefSection = z.infer<typeof BriefSectionSchema>;
 
+/** How a brief looks when it is saved as a PDF. */
+export const PaperStyleSchema = z.object({
+  template: z.enum(["classic", "cream", "midnight", "cover", "panel", "letter"]),
+  accent: z.enum(["gold", "navy", "green", "wine", "charcoal"]),
+  background: z.enum(["plain", "dots", "grid", "glow"]),
+  quotes: z.boolean(),
+  checklist: z.boolean(),
+  signatures: z.boolean(),
+  /** The client's messages at the end. */
+  wording: z.boolean(),
+});
+export type PaperStyle = z.infer<typeof PaperStyleSchema>;
+
 export const ProjectSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -216,7 +229,10 @@ export const ProjectSchema = z.object({
   isSample: z.boolean().default(false),
   sampleLabel: z.string().optional(),
   briefSummary: z.string().optional(),
+  /** Bold, italic and bullets of single lines. Used only while the words still match the line. */
+  lineFormats: z.record(z.string(), z.string().max(8000)).optional(),
   briefSections: z.array(BriefSectionSchema).optional(),
+  paperStyle: PaperStyleSchema.optional(),
   briefNotes: z.array(BriefNoteSchema).optional(), // kept optional for storage backwards-compat
   messages: z.array(MessageSchema),
   findings: z.array(StoredFindingSchema),
