@@ -10,7 +10,7 @@ import { AppHeader, Step } from "./AppHeader";
 import { AskClientView } from "./AskClientView";
 import { BriefView } from "./BriefView";
 import { CheckScreen } from "./CheckScreen";
-import { StartScreen } from "./StartScreen";
+import { IntakeComposer } from "./IntakeComposer";
 import { ProjectActions, useProjectActions } from "./useProjectActions";
 
 const MAX_FILE_BYTES = 5_000_000;
@@ -156,7 +156,7 @@ export function BriefReadyApp() {
         onGo={go}
         onNew={() => {
           goTo("start");
-          requestAnimationFrame(() => document.getElementById("client-message")?.focus());
+          requestAnimationFrame(() => document.getElementById("briefready-request-input")?.focus());
         }}
         onOpenProject={(id) => openProject(id)}
         onOpenFile={() => fileRef.current?.click()}
@@ -186,17 +186,23 @@ export function BriefReadyApp() {
 
       <main className="flex-1">
         {step === "start" || !project || !derived ? (
-          <StartScreen
-            recent={store.projects}
-            damaged={damagedRaw !== null}
-            onStart={(text, options) => addProject(buildProject(text, options))}
-            onOpenSample={(sample) => addProject(buildProject(sample.text, { sample }))}
-            onOpenProject={(id) => openProject(id)}
-            onOpenFile={() => fileRef.current?.click()}
-            onDownloadDamaged={() =>
+          <IntakeComposer
+            isAnalyzing={false}
+            corruptedRaw={damagedRaw}
+            onAnalyze={(text, options) =>
+              addProject(
+                buildProject(text, {
+                  isDesignWork: options.isDesignWork,
+                  byHand: options.manualMode,
+                })
+              )
+            }
+            onLoadSample={(sample) => addProject(buildProject(sample.text, { sample }))}
+            onImportFile={(file) => void openFile(file)}
+            onDownloadCorrupted={() =>
               damagedRaw && downloadTextFile("briefready-damaged-copy.txt", damagedRaw, "text/plain")
             }
-            onDismissDamaged={workspace.dismissDamaged}
+            onDismissCorrupted={workspace.dismissDamaged}
           />
         ) : (
           <OpenProject
@@ -320,8 +326,6 @@ function StepPage({
         onResolveConflict={actions.resolveConflict}
         onCreateLink={actions.createLink}
         onRevokeLink={actions.deleteLink}
-        onClientSubmitAnswers={actions.submitClientAnswers}
-        onMarkTrait={actions.markTrait}
         onToast={say}
       />
     );

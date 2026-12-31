@@ -14,22 +14,25 @@ import {
   Phone,
   Printer,
   ShieldAlert,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
 import { buildEscalationPlan, CallItem, formatDecisionQuestion } from "@/lib/ask-plan";
 import { detectSensitiveData } from "@/lib/rules";
-import { SAMPLE_REQUESTS } from "@/lib/samples";
-import { ConflictRecord, DerivedProject, Project } from "@/lib/schema";
-import { ClientPortal, clientQuestions } from "./ClientPortal";
+import { ConflictRecord, DecisionView, DerivedProject, Project } from "@/lib/schema";
 
 type Stage = "send" | "reply" | "call";
 
-interface RoundBaseline {
-  open: number;
-  confirmed: number;
-  round: "link" | "reply" | "call";
+interface ReplySnapshot {
+  findingIds: Set<string>;
+  confirmedIds: Set<string>;
+  linkIds: string[];
+  source: "reply" | "link";
+}
+
+interface CallSnapshot {
+  openCount: number;
+  confirmedCount: number;
 }
 
 export function AskClientView({
@@ -42,8 +45,6 @@ export function AskClientView({
   onResolveConflict,
   onCreateLink,
   onRevokeLink,
-  onClientSubmitAnswers,
-  onMarkTrait,
   onToast,
 }: {
   project: Project;
@@ -62,16 +63,6 @@ export function AskClientView({
     includeSketches: boolean
   ) => Promise<string>;
   onRevokeLink: (linkId: string) => void;
-  onClientSubmitAnswers: (
-    linkId: string,
-    answers: Array<{ decision: string; text: string }>,
-    traits: Record<string, Record<string, "like" | "dislike" | "neutral">>
-  ) => void;
-  onMarkTrait: (
-    sketchId: string,
-    traitId: string,
-    stance: "like" | "dislike" | "neutral"
-  ) => void;
   onToast: (msg: string) => void;
 }) {
   const plan = useMemo(
@@ -102,12 +93,17 @@ export function AskClientView({
   const [showMsgPreview, setShowMsgPreview] = useState(false);
   const [lastRawUrl, setLastRawUrl] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"msg" | "url" | null>(null);
-  const [previewLinkId, setPreviewLinkId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
+  const [replySnapshot, setReplySnapshot] = useState<ReplySnapshot | null>(null);
+  const [clearedQuickIds, setClearedQuickIds] = useState<Set<string>>(() => new Set());
+  const [quickDrafts, setQuickDrafts] = useState<Record<string, string>>({});
   const [callNotesText, setCallNotesText] = useState("");
+  const [callNotesSaved, setCallNotesSaved] = useState(() =>
+    project.messages.some((m) => m.kind === "call_notes")
+  );
+  const [callSnapshot, setCallSnapshot] = useState<CallSnapshot | null>(null);
   const [noteMap, setNoteMap] = useState<Record<string, string>>({});
   const [showCallSheetPreview, setShowCallSheetPreview] = useState(false);
-  const [baseline, setBaseline] = useState<RoundBaseline | null>(null);
 
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -120,6 +116,7 @@ export function AskClientView({
   }
 
   const activeLinks = project.clientLinks.filter((l) => !l.revokedAt);
+  const answeredLinks = activeLinks.filter((l) => Boolean(l.submittedAt));
   const selectedQuick = plan.quickItems.filter(
     (q) => !excludedIds.has(q.decision.id)
   );
@@ -130,20 +127,96 @@ export function AskClientView({
     [callNotesText]
   );
 
-  const sampleMatch = SAMPLE_REQUESTS.find(
-    (s) => s.text.trim() === project.messages[0]?.rawText.trim()
-  );
-  const sampleFollowUp = sampleMatch?.suggestedFollowUp ?? null;
-  const sampleIsCallSummary = Boolean(
-    sampleFollowUp && /^call\s+summary/i.test(sampleFollowUp)
-  );
-
+  // Single-pass async lock: once a reply is checked or call notes are saved, the flow stays forward.
+  const asyncRoundDone =
+    plan.hasFollowUpReply || plan.hasSubmittedLink || Boolean(replySnapshot);
   const heldForCallCount = plan.conflictItems.length + plan.callItems.length;
   const allSettled = plan.totalOpen === 0;
   const canDoQuickStage =
-    plan.quickItems.length > 0 || Boolean(plan.visualDecision);
+    !asyncRoundDone && (plan.quickItems.length > 0 || Boolean(plan.visualDecision));
 
-  // Derived message text — easy Qs go in WhatsApp; link carries sketches cleanly
+  // Items specifically touched by the client's reply (or answered via the link)
+  const touchedDecisions = useMemo<DecisionView[]>(() => {
+    const ids = new Set<string>();
+    if (replySnapshot) {
+      for (const d of derived.decisions) {
+        const hasNewFinding = d.activeFindings.some(
+          (ef) => !replySnapshot.findingIds.has(ef.finding.id)
+        );
+        const justConfirmed =
+          d.status === "confirmed" && !replySnapshot.confirmedIds.has(d.id);
+        const conflictFromReply =
+          Boolean(d.conflict && !d.conflict.resolved) &&
+          (!replySnapshot.findingIds.has(d.conflict!.findingA.id) ||
+            !replySnapshot.findingIds.has(d.conflict!.findingB.id));
+        if (hasNewFinding || justConfirmed || conflictFromReply) {
+          ids.add(d.id);
+        }
+      }
+    } else {
+      for (const link of project.clientLinks) {
+        if (!link.revokedAt && link.submittedAt) {
+          for (const id of link.questionDecisions) ids.add(id);
+        }
+      }
+    }
+    return derived.decisions.filter(
+      (d) => ids.has(d.id) && !clearedQuickIds.has(d.id)
+    );
+  }, [derived.decisions, replySnapshot, project.clientLinks, clearedQuickIds]);
+
+  function clearQuickItem(id: string) {
+    const next = new Set(clearedQuickIds).add(id);
+    const remaining = touchedDecisions.filter((d) => !next.has(d.id)).length;
+    setClearedQuickIds(next);
+    if (remaining === 0) {
+      setStageDir("forward");
+      setStage("call");
+      topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
+  // Everything that stays open for the Call Sheet (every open item counted exactly once)
+  const callSheetVisualItem: CallItem[] = plan.visualDecision
+    ? [
+        {
+          decision: plan.visualDecision,
+          question:
+            "Send the client link with 3 layout sketches, or talk through visual references on the call.",
+          reason: "Visual",
+        },
+      ]
+    : [];
+
+  const stage3Items = [
+    ...plan.callItems,
+    ...plan.quickItems.map((q) => ({
+      decision: q.decision,
+      question: q.question,
+      reason: "Still open" as const,
+    })),
+    ...callSheetVisualItem,
+  ];
+  const stage3Count = plan.conflictItems.length + stage3Items.length;
+
+  // Visual breakdown counts (derived directly from derived.decisions)
+  const confirmedList = derived.decisions.filter((d) => d.status === "confirmed");
+  const ruledOutList = derived.decisions.filter((d) => d.status === "ruled_out");
+  const conflictCount = plan.conflictItems.length;
+  const nonConflictOpenCount = stage3Items.length;
+  const conflictDecisionIds = new Set(plan.conflictItems.map((c) => c.decision));
+  const callSheetOtherOpen = derived.decisions.filter(
+    (d) =>
+      (d.status === "unclear" || d.status === "missing") &&
+      !conflictDecisionIds.has(d.id)
+  );
+
+  // Delta after saving call notes
+  const callConfirmedDelta = callSnapshot
+    ? Math.max(0, confirmedList.length - callSnapshot.confirmedCount)
+    : 0;
+
+  // WhatsApp / email copy text — easy questions only, link attached if created
   const builtMessage = useMemo(() => {
     const lines: string[] = [];
     if (selectedQuick.length === 0 && !willSendSketches) {
@@ -160,7 +233,7 @@ export function AskClientView({
       });
     } else {
       lines.push(
-        "Hi! Before I quote, could you pick the visual traits you prefer?"
+        "Hi! Before I quote, could you pick the visual style traits you prefer?"
       );
     }
     if (lastRawUrl) {
@@ -172,9 +245,7 @@ export function AskClientView({
       );
     } else if (willSendSketches) {
       lines.push("");
-      lines.push(
-        "(Tip: click Create Client Link above to attach the 3 visual sketches.)"
-      );
+      lines.push("Create the client link above to include the 3 layout sketches.");
     }
     return lines.join("\n");
   }, [selectedQuick, willSendSketches, lastRawUrl]);
@@ -208,7 +279,7 @@ export function AskClientView({
     const url = `${origin}/c/${rawToken}`;
     setLastRawUrl(url);
     setHasSentFirstAsk(true);
-    onToast("Client link created — valid 14 days");
+    onToast("Client link created — copy and send it");
   }
 
   function toggleQuestion(id: string) {
@@ -223,189 +294,66 @@ export function AskClientView({
   function handleCheckReply(e: React.FormEvent) {
     e.preventDefault();
     if (!replyText.trim()) return;
-    setBaseline({
-      open: plan.totalOpen,
-      confirmed: derived.counts.confirmed,
-      round: "reply",
+    setReplySnapshot({
+      findingIds: new Set(project.findings.map((f) => f.id)),
+      confirmedIds: new Set(
+        derived.decisions.filter((d) => d.status === "confirmed").map((d) => d.id)
+      ),
+      linkIds: answeredLinks.map((l) => l.id),
+      source: "reply",
     });
+    setClearedQuickIds(new Set());
     onAddFollowUp(replyText.trim(), "follow_up");
     setReplyText("");
-    setStageDir("forward");
-    setStage("call");
-    topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setHasSentFirstAsk(true);
+    onToast("Reply checked — review the updates below");
   }
 
-  function handleRecheckCallNotes(e: React.FormEvent) {
+  function handleSaveCallNotes(e: React.FormEvent) {
     e.preventDefault();
     if (!callNotesText.trim()) return;
-    setBaseline({
-      open: plan.totalOpen,
-      confirmed: derived.counts.confirmed,
-      round: "call",
+    setCallSnapshot({
+      openCount: stage3Count,
+      confirmedCount: confirmedList.length,
     });
     onAddFollowUp(callNotesText.trim(), "call_notes");
     setCallNotesText("");
+    setCallNotesSaved(true);
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  // Round result delta computed purely from derived state vs baseline
-  const confirmedDelta = baseline
-    ? Math.max(0, derived.counts.confirmed - baseline.confirmed)
-    : 0;
-  const resolvedDelta = baseline
-    ? Math.max(0, baseline.open - plan.totalOpen)
-    : 0;
-
-  const callSheetVisualItem: CallItem[] = plan.visualDecision
-    ? [
-        {
-          decision: plan.visualDecision,
-          question:
-            "Send the client link with 3 layout sketches, or talk through visual references on the call.",
-          reason: "Visual",
-        },
-      ]
-    : [];
-
-  const stage3Items = [
-    ...plan.callItems,
-    ...plan.quickItems.map((q) => ({
-      decision: q.decision,
-      question: q.question,
-      reason: "Still open" as const,
-    })),
-    ...callSheetVisualItem,
-  ];
-  const stage3Count = plan.conflictItems.length + stage3Items.length;
-
-  const confirmedList = derived.decisions.filter((d) => d.status === "confirmed");
-  const conflictDecisionIds = new Set(plan.conflictItems.map((c) => c.decision));
-  const callSheetOtherOpen = derived.decisions.filter(
-    (d) =>
-      (d.status === "unclear" || d.status === "missing") &&
-      !conflictDecisionIds.has(d.id)
-  );
-
-  // Full Client Portal phone preview
-  const previewLink = activeLinks.find((l) => l.id === previewLinkId);
-  if (previewLink) {
-    return (
-      <div className="br-view-enter mx-auto w-full max-w-[1000px] px-4 py-6 sm:px-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-2.5 text-xs text-[var(--text-soft)]">
-          <span>
-            Client phone preview — original message and notes stay hidden from them.
-          </span>
-          <button
-            type="button"
-            onClick={() => setPreviewLinkId(null)}
-            className="br-press br-btn-subtle rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
-          >
-            Back to freelancer view
-          </button>
-        </div>
-        <ClientPortal
-          projectTitle={project.title}
-          questions={clientQuestions(derived, previewLink.questionDecisions)}
-          includeSketches={previewLink.includeSketches}
-          onSubmit={(answers, traits) => {
-            setBaseline({
-              open: plan.totalOpen,
-              confirmed: derived.counts.confirmed,
-              round: "link",
-            });
-            onClientSubmitAnswers(previewLink.id, answers, traits);
-            setPreviewLinkId(null);
-            setHasSentFirstAsk(true);
-            setStageDir("forward");
-            setStage("call");
-            onToast("Client answers saved — checking what's left");
-          }}
-        />
-      </div>
-    );
   }
 
   const stageClass =
     stageDir === "forward" ? "br-slide-forward" : "br-slide-back";
 
-  const visualTraitsBlock =
-    derived.visualTraits.liked.length > 0 ||
-    derived.visualTraits.disliked.length > 0 ? (
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        <div className="rounded-[9px] bg-[var(--ok-bg)] p-3">
-          <p className="text-xs font-medium" style={{ color: "var(--ok)" }}>
-            Liked visual traits ({derived.visualTraits.liked.length})
-          </p>
-          <div className="mt-1.5 space-y-1 text-xs text-[var(--text-soft)]">
-            {derived.visualTraits.liked.map((t) => (
-              <div
-                key={`${t.sketchId}:${t.traitId}`}
-                className="flex justify-between gap-2"
-              >
-                <span>{t.label}</span>
-                <button
-                  type="button"
-                  onClick={() => onMarkTrait(t.sketchId, t.traitId, "neutral")}
-                  className="text-[var(--text-dim)] hover:text-[var(--text)]"
-                >
-                  Clear
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="rounded-[9px] bg-[var(--danger-bg)] p-3">
-          <p className="text-xs font-medium" style={{ color: "var(--danger)" }}>
-            Avoided traits ({derived.visualTraits.disliked.length})
-          </p>
-          <div className="mt-1.5 space-y-1 text-xs text-[var(--text-soft)]">
-            {derived.visualTraits.disliked.map((t) => (
-              <div
-                key={`${t.sketchId}:${t.traitId}`}
-                className="flex justify-between gap-2"
-              >
-                <span>{t.label}</span>
-                <button
-                  type="button"
-                  onClick={() => onMarkTrait(t.sketchId, t.traitId, "neutral")}
-                  className="text-[var(--text-dim)] hover:text-[var(--text)]"
-                >
-                  Clear
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    ) : null;
-
   return (
     <div
       ref={topRef}
-      className="mx-auto w-full max-w-[800px] scroll-mt-20 space-y-5 px-4 py-7 sm:px-5"
+      className="mx-auto w-full max-w-[820px] scroll-mt-20 space-y-5 px-4 py-7 sm:px-5"
     >
-      {/* Header */}
+      {/* Header + single-pass 3-step stepper */}
       <div className="br-no-print">
         <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[var(--text)]">
           Ask your client
         </h1>
         <p className="mt-1 text-[14px] text-[var(--text-sec)]">
-          Quick answers and visuals go first. Only what&apos;s left moves to a call.
+          One quick pass by link or WhatsApp. Anything still open goes to a single call sheet.
         </p>
 
-        {/* Sequential 3-step Escalation Stepper */}
         <nav
           aria-label="Client follow-up steps"
           className="mt-4 grid grid-cols-3 gap-2"
         >
-          {/* Step 1: Quick ask */}
+          {/* Step 1 */}
           <button
             type="button"
-            onClick={() => goStage("send")}
+            onClick={() => {
+              if (!asyncRoundDone) goStage("send");
+            }}
+            disabled={asyncRoundDone && stage !== "send"}
             className={`br-press flex flex-col items-start rounded-[10px] border px-3 py-2.5 text-left sm:px-3.5 ${
               stage === "send"
                 ? "border-[var(--accent-ring)] bg-[var(--accent-soft)]"
-                : "border-[var(--border)] bg-[var(--bg-panel)]"
+                : "border-[var(--border)] bg-[var(--bg-panel)] disabled:opacity-80"
             }`}
           >
             <span className="flex w-full items-center justify-between gap-1 text-[11.5px] font-medium whitespace-nowrap">
@@ -414,19 +362,19 @@ export function AskClientView({
                   color:
                     stage === "send"
                       ? "var(--accent-light)"
-                      : hasSentFirstAsk || !canDoQuickStage
+                      : hasSentFirstAsk || asyncRoundDone || !canDoQuickStage
                         ? "var(--ok)"
                         : "var(--text-dim)",
                 }}
               >
                 <span className="sm:hidden">
-                  {hasSentFirstAsk && stage !== "send" ? "1 · Sent" : "1 · Ask"}
+                  {asyncRoundDone || (hasSentFirstAsk && stage !== "send") ? "1 · Sent" : "1 · Ask"}
                 </span>
                 <span className="hidden sm:inline">
-                  {hasSentFirstAsk && stage !== "send" ? "1 · Sent" : "1 · Quick ask"}
+                  {asyncRoundDone || (hasSentFirstAsk && stage !== "send") ? "1 · Sent" : "1 · Quick ask"}
                 </span>
               </span>
-              {hasSentFirstAsk && stage !== "send" && (
+              {(asyncRoundDone || (hasSentFirstAsk && stage !== "send")) && (
                 <Check
                   className="h-3.5 w-3.5 shrink-0"
                   style={{ color: "var(--ok)" }}
@@ -435,15 +383,17 @@ export function AskClientView({
               )}
             </span>
             <span className="mt-0.5 truncate text-[12.5px] font-medium text-[var(--text)]">
-              {canDoQuickStage
-                ? plan.quickItems.length > 0
-                  ? `${plan.quickItems.length} Qs${plan.visualDecision ? " + visual" : ""}`
-                  : "1 visual"
-                : "None left"}
+              {asyncRoundDone
+                ? "Round done"
+                : canDoQuickStage
+                  ? plan.quickItems.length > 0
+                    ? `${plan.quickItems.length} Qs${plan.visualDecision ? " + visual" : ""}`
+                    : "1 visual"
+                  : "Skipped"}
             </span>
           </button>
 
-          {/* Step 2: Check reply */}
+          {/* Step 2 */}
           <button
             type="button"
             onClick={() => goStage("reply")}
@@ -459,33 +409,32 @@ export function AskClientView({
                   color:
                     stage === "reply"
                       ? "var(--accent-light)"
-                      : plan.hasFollowUpReply || plan.hasSubmittedLink
+                      : asyncRoundDone
                         ? "var(--ok)"
                         : "var(--text-dim)",
                 }}
               >
-                <span className="sm:hidden">2 · Reply</span>
+                <span className="sm:hidden">2 · Check</span>
                 <span className="hidden sm:inline">2 · Check reply</span>
               </span>
-              {(plan.hasFollowUpReply || plan.hasSubmittedLink) &&
-                stage !== "reply" && (
-                  <Check
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: "var(--ok)" }}
-                    strokeWidth={2.25}
-                  />
-                )}
+              {asyncRoundDone && stage !== "reply" && (
+                <Check
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: "var(--ok)" }}
+                  strokeWidth={2.25}
+                />
+              )}
             </span>
             <span className="mt-0.5 truncate text-[12.5px] font-medium text-[var(--text)]">
               {plan.hasSubmittedLink
                 ? "Link received"
-                : plan.hasFollowUpReply
-                  ? "Reply saved"
-                  : "Paste or link"}
+                : replySnapshot || plan.hasFollowUpReply
+                  ? "Checked"
+                  : "Paste reply"}
             </span>
           </button>
 
-          {/* Step 3: Call sheet */}
+          {/* Step 3 */}
           <button
             type="button"
             onClick={() => goStage("call")}
@@ -493,7 +442,7 @@ export function AskClientView({
               stage === "call"
                 ? allSettled
                   ? "border-[var(--ok-border)] bg-[var(--ok-bg)]"
-                  : plan.conflictItems.length > 0
+                  : conflictCount > 0
                     ? "border-[var(--danger-border)] bg-[var(--danger-bg)]"
                     : "border-[var(--accent-ring)] bg-[var(--accent-soft)]"
                 : "border-[var(--border)] bg-[var(--bg-panel)]"
@@ -504,7 +453,7 @@ export function AskClientView({
                 style={{
                   color: allSettled
                     ? "var(--ok)"
-                    : stage === "call" && plan.conflictItems.length > 0
+                    : stage === "call" && conflictCount > 0
                       ? "var(--danger)"
                       : stage === "call"
                         ? "var(--accent-light)"
@@ -527,33 +476,35 @@ export function AskClientView({
                 ? "None needed"
                 : stage === "call"
                   ? `${stage3Count} left`
-                  : `${heldForCallCount} held`}
+                  : `${asyncRoundDone ? stage3Count : heldForCallCount} held`}
             </span>
           </button>
         </nav>
       </div>
 
       {/* ================================================================
-          STAGE 1 — Quick Questions (WhatsApp / Link) + Visual (Link only)
+          STAGE 1 — One quick ask (Link or WhatsApp)
           ================================================================ */}
       {stage === "send" && (
         <div key="stage-send" className={`${stageClass} br-no-print space-y-4`}>
           {!canDoQuickStage ? (
             <section className="rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 text-center">
               <p className="text-[15px] font-medium text-[var(--text)]">
-                No easy questions left to message
+                {allSettled
+                  ? "Every detail is already confirmed"
+                  : "No easy questions left to message"}
               </p>
               <p className="mt-1 text-[13.5px] text-[var(--text-sec)]">
                 {allSettled
-                  ? "Every item is already confirmed."
-                  : `${heldForCallCount} remaining items need a quick call.`}
+                  ? "Go straight to your brief."
+                  : `${stage3Count} remaining ${stage3Count === 1 ? "item belongs" : "items belong"} on the call sheet.`}
               </p>
               <button
                 type="button"
                 onClick={() => (allSettled ? onGoToBrief() : goStage("call"))}
                 className="br-press br-btn-primary mt-4 inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a]"
               >
-                {allSettled ? "Open Final Brief" : "Open Call Sheet"}
+                {allSettled ? "Open final brief" : "Open call sheet"}
                 <ArrowRight className="h-4 w-4" strokeWidth={2} />
               </button>
             </section>
@@ -565,7 +516,7 @@ export function AskClientView({
                     className="h-4 w-4 text-[var(--accent-light)]"
                     strokeWidth={1.75}
                   />
-                  Send easy questions first
+                  Send easy questions once
                 </h2>
                 <span className="text-xs text-[var(--text-dim)]">
                   {selectedQuick.length} selected
@@ -573,7 +524,6 @@ export function AskClientView({
                 </span>
               </div>
 
-              {/* Group A: Short / Yes-No questions */}
               {plan.quickItems.length > 0 && (
                 <ul className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
                   {plan.quickItems.map(({ decision, question, answerHint }) => {
@@ -582,7 +532,7 @@ export function AskClientView({
                       <li key={decision.id}>
                         <label
                           className={`flex cursor-pointer items-start gap-3 py-3 transition-opacity duration-150 ${
-                            included ? "" : "opacity-65"
+                            included ? "" : "opacity-60"
                           }`}
                         >
                           <input
@@ -611,7 +561,6 @@ export function AskClientView({
                 </ul>
               )}
 
-              {/* Group B: Visual choice (Link only) */}
               {plan.visualDecision && (
                 <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-[9px] border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-3">
                   <input
@@ -634,13 +583,12 @@ export function AskClientView({
                       </span>
                     </span>
                     <span className="mt-0.5 block text-xs text-[var(--text-soft)]">
-                      Client taps Like or Avoid on each trait — never approves a whole sketch.
+                      Client picks traits to keep or avoid inside the link.
                     </span>
                   </span>
                 </label>
               )}
 
-              {/* Primary send actions */}
               <div className="mt-5 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
@@ -649,7 +597,7 @@ export function AskClientView({
                   className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-45"
                 >
                   <Link2 className="h-4 w-4" strokeWidth={2} />
-                  Create Client Link
+                  Create client link
                 </button>
 
                 <button
@@ -672,7 +620,7 @@ export function AskClientView({
                   ) : (
                     <Copy className="h-4 w-4" strokeWidth={1.75} />
                   )}
-                  {copiedKey === "msg" ? "Copied!" : "Copy WhatsApp Message"}
+                  {copiedKey === "msg" ? "Copied!" : "Copy message"}
                 </button>
 
                 <button
@@ -680,7 +628,7 @@ export function AskClientView({
                   onClick={() => setShowMsgPreview((v) => !v)}
                   className="br-press ml-auto text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
                 >
-                  {showMsgPreview ? "Hide text" : "Preview text"}
+                  {showMsgPreview ? "Hide text" : "View text"}
                 </button>
               </div>
 
@@ -690,35 +638,40 @@ export function AskClientView({
                 </pre>
               )}
 
-              {/* Newly created URL */}
               {lastRawUrl && (
                 <div className="br-view-enter mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[var(--ok-border)] bg-[var(--ok-bg)] px-3.5 py-2.5">
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--text)]">
                     {lastRawUrl}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(lastRawUrl, "url", "Link copied")}
-                    className="br-press br-btn-subtle inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--text)]"
-                  >
-                    {copiedKey === "url" ? (
-                      <Check
-                        className="br-check-pop h-3 w-3 text-[var(--ok)]"
-                        strokeWidth={2.25}
-                      />
-                    ) : (
-                      <Copy className="h-3 w-3" strokeWidth={1.75} />
-                    )}
-                    {copiedKey === "url" ? "Copied" : "Copy URL"}
-                  </button>
-                  <p className="w-full text-xs text-[var(--text-soft)]">
-                    Until the server is ready, this link opens only in this browser. Use it to try
-                    the client&rsquo;s page.
-                  </p>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(lastRawUrl, "url", "Link copied")}
+                      className="br-press br-btn-subtle inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--text)]"
+                    >
+                      {copiedKey === "url" ? (
+                        <Check
+                          className="br-check-pop h-3 w-3 text-[var(--ok)]"
+                          strokeWidth={2.25}
+                        />
+                      ) : (
+                        <Copy className="h-3 w-3" strokeWidth={1.75} />
+                      )}
+                      {copiedKey === "url" ? "Copied" : "Copy link"}
+                    </button>
+                    <a
+                      href={lastRawUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label="Open link in a new tab"
+                      className="br-press br-btn-subtle inline-flex items-center rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 text-[var(--text)]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </a>
+                  </div>
                 </div>
               )}
 
-              {/* Active links */}
               {activeLinks.length > 0 && (
                 <ul className="mt-4 divide-y divide-[var(--border)] border-t border-[var(--border)]">
                   {activeLinks.map((link) => (
@@ -745,36 +698,22 @@ export function AskClientView({
                           <span className="text-[var(--text-dim)]">Waiting</span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewLinkId(link.id)}
-                          className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
-                        >
-                          <ExternalLink
-                            className="h-3.5 w-3.5"
-                            strokeWidth={1.75}
-                          />
-                          Preview client view
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRevokeLink(link.id)}
-                          aria-label="Delete link"
-                          className="br-press rounded-[6px] p-1.5 text-[var(--text-dim)] hover:text-[var(--danger)]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onRevokeLink(link.id)}
+                        aria-label="Delete link"
+                        className="br-press rounded-[6px] p-1.5 text-[var(--text-dim)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </button>
                     </li>
                   ))}
                 </ul>
               )}
 
-              {/* Calm note explaining what is intentionally saved for Step 3 */}
               {heldForCallCount > 0 && (
                 <p className="mt-4 border-t border-[var(--border)] pt-3.5 text-xs text-[var(--text-sec)]">
-                  Saved for Step 3 (call sheet) if still open after they reply:{" "}
+                  Held for the call sheet if still open:{" "}
                   {plan.conflictItems.length > 0 && (
                     <strong className="font-medium text-[var(--danger)]">
                       {plan.conflictItems.length}{" "}
@@ -796,7 +735,6 @@ export function AskClientView({
             </section>
           )}
 
-          {/* Stage 1 Bottom Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <button
               type="button"
@@ -804,7 +742,7 @@ export function AskClientView({
               className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-              Back to Review
+              Back to check
             </button>
 
             <button
@@ -824,130 +762,266 @@ export function AskClientView({
       )}
 
       {/* ================================================================
-          STAGE 2 — Check Reply (WhatsApp / Email or Link Results)
+          STAGE 2 — Paste reply & quick-check ONLY what changed (paper card)
           ================================================================ */}
       {stage === "reply" && (
         <div key="stage-reply" className={`${stageClass} br-no-print space-y-4`}>
-          {plan.hasSubmittedLink && (
-            <div className="space-y-3 rounded-[12px] border border-[var(--ok-border)] bg-[var(--ok-bg)] p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span
-                  className="inline-flex items-center gap-2 text-[14px] font-semibold"
-                  style={{ color: "var(--ok)" }}
-                >
-                  <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
-                  Client link answers received
-                </span>
-                <button
-                  type="button"
-                  onClick={() => goStage("call")}
-                  className="br-press br-btn-subtle rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
-                >
-                  See what&apos;s left →
-                </button>
-              </div>
-              {visualTraitsBlock}
-            </div>
-          )}
-
-          <section className="rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5 sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Reply input — hidden once a WhatsApp reply is already checked so the loop runs once */}
+          {!replySnapshot && (
+            <section className="rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5 sm:p-6">
               <h2 className="text-[16px] font-semibold text-[var(--text)]">
                 Paste their reply
               </h2>
-              {sampleFollowUp && !sampleIsCallSummary && (
-                <button
-                  type="button"
-                  onClick={() => setReplyText(sampleFollowUp)}
-                  className="br-press br-btn-ghost inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-xs font-medium text-[var(--accent-light)]"
-                >
-                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  Fill sample reply
-                </button>
-              )}
-            </div>
+              <p className="mt-1 text-[13px] text-[var(--text-sec)]">
+                We&rsquo;ll pull out only what they answered — nothing already settled shows up again.
+              </p>
 
-            <p className="mt-1 text-[13px] text-[var(--text-sec)]">
-              {selectedQuick.length > 0
-                ? `We'll match their answer against your ${selectedQuick.length} quick ${selectedQuick.length === 1 ? "question" : "questions"} and show if a call is still needed.`
-                : "We'll check the reply and show if a call is still needed."}
-            </p>
+              <form onSubmit={handleCheckReply} className="mt-4">
+                <textarea
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  rows={4}
+                  aria-label="Client reply"
+                  name="reply"
+                  maxLength={8000}
+                  placeholder="Paste their WhatsApp reply or email here…"
+                  className="w-full resize-none rounded-[9px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3.5 py-3 text-[14px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
+                />
 
-            {selectedQuick.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {selectedQuick.map((q) => (
-                  <span
-                    key={q.decision.id}
-                    className="rounded-full border border-[var(--border)] bg-[var(--bg-well)] px-2.5 py-1 text-[11.5px] text-[var(--text-sec)]"
+                {replyWarnings.length > 0 && (
+                  <p
+                    role="alert"
+                    className="mt-2 flex items-center gap-1.5 text-xs"
+                    style={{ color: "var(--warn)" }}
                   >
-                    {q.decision.title}
-                  </span>
-                ))}
+                    <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    {replyWarnings.join(" · ")} — remove before checking.
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => goStage("call")}
+                    className="br-press text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
+                  >
+                    Skip to call sheet →
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!replyText.trim()}
+                    className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-40"
+                  >
+                    Check reply
+                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {/* Compact paper quick-check — ONLY items touched by the reply/link */}
+          {(replySnapshot || answeredLinks.length > 0) && touchedDecisions.length > 0 && (
+            <section className="on-paper br-view-enter rounded-[14px] bg-paper p-5 text-ink sm:p-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ink-line pb-3">
+                <div>
+                  <h2 className="text-[17px] font-semibold tracking-[-0.015em]">
+                    Quick check
+                  </h2>
+                  <p className="mt-0.5 text-[13px] text-ink-soft">
+                    Only the points from this reply. Confirm them or send them to the call sheet.
+                  </p>
+                </div>
               </div>
-            )}
 
-            <form onSubmit={handleCheckReply} className="mt-4">
-              <textarea
-                value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
-                rows={4}
-                aria-label="Their reply"
-                name="reply"
-                maxLength={8000}
-                placeholder="Paste their WhatsApp reply or email here…"
-                className="w-full resize-none rounded-[9px] border border-[var(--border-strong)] bg-[var(--bg-well)] px-3.5 py-3 text-[14px] leading-relaxed text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--accent-ring)] focus:outline-none"
-              />
+              <ul className="divide-y divide-ink-line">
+                {touchedDecisions.map((d) => {
+                  const conflict =
+                    d.conflict && !d.conflict.resolved ? d.conflict : null;
+                  const draft = quickDrafts[d.id] ?? "";
+                  const bestQuote = d.originalQuote ?? d.briefLine;
 
-              {replyWarnings.length > 0 && (
-                <p
-                  role="alert"
-                  className="mt-2 flex items-center gap-1.5 text-xs"
-                  style={{ color: "var(--warn)" }}
-                >
-                  <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {replyWarnings.join(" · ")} — remove before checking.
-                </p>
-              )}
+                  return (
+                    <li key={d.id} className="py-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-ink">
+                          {d.title}
+                        </span>
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                          style={
+                            conflict
+                              ? { backgroundColor: "rgba(251,44,54,0.12)", color: "#a61c24" }
+                              : d.status === "confirmed"
+                                ? { backgroundColor: "rgba(4,120,87,0.12)", color: "var(--ink-ok)" }
+                                : { backgroundColor: "var(--paper-well)", color: "var(--ink-ask)" }
+                          }
+                        >
+                          {conflict
+                            ? "Clash"
+                            : d.status === "confirmed"
+                              ? "Confirmed"
+                              : "Needs a pick"}
+                        </span>
+                      </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                      {conflict ? (
+                        <div className="mt-2.5 space-y-2.5">
+                          <p className="text-[13.5px] text-ink-soft">
+                            &ldquo;{conflict.findingA.quote}&rdquo; vs &ldquo;{conflict.findingB.quote}&rdquo;
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!conflict.acrossTopics && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onResolveConflict(conflict, "keep_a");
+                                    clearQuickItem(d.id);
+                                  }}
+                                  className="btn btn-ink min-h-10 px-4 text-sm"
+                                >
+                                  {conflict.findingA.quote}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onResolveConflict(conflict, "keep_b");
+                                    clearQuickItem(d.id);
+                                  }}
+                                  className="btn btn-ink min-h-10 px-4 text-sm"
+                                >
+                                  {conflict.findingB.quote}
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => clearQuickItem(d.id)}
+                              className="btn btn-plain min-h-10 text-sm"
+                            >
+                              Handle on call
+                            </button>
+                          </div>
+                        </div>
+                      ) : d.status === "confirmed" ? (
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[14px] font-medium text-ink">
+                            {d.briefLine}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => clearQuickItem(d.id)}
+                            className="btn btn-plain min-h-9 px-2 text-xs"
+                          >
+                            Move to call instead
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-2 space-y-2">
+                          <p className="text-[13.5px] text-ink-soft">
+                            Reply said: &ldquo;{bestQuote}&rdquo;
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={draft}
+                              onChange={(e) =>
+                                setQuickDrafts((p) => ({
+                                  ...p,
+                                  [d.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Type the final answer"
+                              className="field field-sheet min-h-10 flex-1 min-w-[180px] text-sm"
+                            />
+                            <button
+                              type="button"
+                              disabled={!draft.trim()}
+                              onClick={() => {
+                                onAnswer(d.id, draft.trim());
+                                setQuickDrafts((p) => ({ ...p, [d.id]: "" }));
+                                clearQuickItem(d.id);
+                              }}
+                              className="btn btn-ink min-h-10 px-4 text-sm"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => clearQuickItem(d.id)}
+                              className="btn btn-plain min-h-10 text-sm"
+                            >
+                              Send to call
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5 border-t border-ink-line pt-4">
                 <button
                   type="button"
-                  onClick={() => goStage("call")}
-                  className="br-press text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
+                  onClick={() => (allSettled ? onGoToBrief() : goStage("call"))}
+                  className="btn btn-ink min-h-12 px-5"
                 >
-                  Skip straight to call sheet →
-                </button>
-                <button
-                  type="submit"
-                  disabled={!replyText.trim()}
-                  className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-40"
-                >
-                  Check Reply &amp; Continue
-                  <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                  {allSettled ? "Open final brief" : "See what's left for a call"}
+                  <ArrowRight size={18} aria-hidden="true" />
                 </button>
               </div>
-            </form>
-          </section>
+            </section>
+          )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => goStage("send")}
-              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
-            >
-              <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-              Back to Quick ask
-            </button>
-          </div>
+          {(replySnapshot || answeredLinks.length > 0) && touchedDecisions.length === 0 && (
+            <section className="br-view-enter flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5">
+              <p className="text-[14px] text-[var(--text-soft)]">
+                {allSettled
+                  ? "All points are settled — ready for the final brief."
+                  : "Reply checked — remaining open points are ready on the call sheet."}
+              </p>
+              <button
+                type="button"
+                onClick={() => (allSettled ? onGoToBrief() : goStage("call"))}
+                className="br-press inline-flex items-center gap-2 rounded-[9px] bg-[#f5f5f4] px-4 py-2 text-[13.5px] font-semibold text-[#08080a] hover:bg-white"
+              >
+                {allSettled ? "Open final brief" : "Open call sheet"}
+                <ArrowRight className="h-4 w-4" strokeWidth={2} />
+              </button>
+            </section>
+          )}
+
+          {!asyncRoundDone && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => goStage("send")}
+                className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
+              >
+                <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+                Back to quick ask
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       {/* ================================================================
-          STAGE 3 — Result + Call Sheet (only what's left!) + Call Notes
+          STAGE 3 — Visual summary (no boring lists!) + Call sheet + Wrap-up
           ================================================================ */}
       {stage === "call" && (
-        <div key="stage-call" className={`${stageClass} space-y-4`}>
-          {/* Live outcome banner after Link, Reply, or Call Notes */}
+        <div key="stage-call" className={`${stageClass} space-y-5`}>
+          {/* Visual status overview — replaces verbose verified/unverified lists */}
+          <VisualScopeSummary
+            confirmed={confirmedList}
+            ruledOut={ruledOutList.length}
+            conflicts={conflictCount}
+            forCall={nonConflictOpenCount}
+            callConfirmedDelta={callSnapshot ? callConfirmedDelta : null}
+          />
+
           {allSettled ? (
             <section className="br-no-print rounded-[12px] border border-[var(--ok-border)] bg-[var(--ok-bg)] p-6 text-center">
               <CheckCircle2
@@ -956,69 +1030,30 @@ export function AskClientView({
                 strokeWidth={1.9}
               />
               <h2 className="mt-2.5 text-[18px] font-semibold text-[var(--text)]">
-                All confirmed — no call needed
+                No call needed — everything is settled
               </h2>
               <p className="mt-1 text-[13.5px] text-[var(--text-soft)]">
-                {baseline && confirmedDelta > 0
-                  ? `${confirmedDelta} newly confirmed. Everything is ready for your final brief.`
-                  : "Every decision is settled and quoted. Ready for your final brief."}
+                Open the brief to edit, copy, or print it.
               </p>
               <button
                 type="button"
                 onClick={onGoToBrief}
                 className="br-press mt-5 inline-flex items-center gap-2 rounded-[9px] bg-[#f5f5f4] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] hover:bg-white"
               >
-                Open Final Brief
+                Open final brief
                 <ArrowRight className="h-4 w-4" strokeWidth={2} />
               </button>
             </section>
           ) : (
             <>
-              {baseline && (
-                <div
-                  className="br-no-print flex flex-wrap items-center justify-between gap-2 rounded-[10px] border px-4 py-3 text-[13px]"
-                  style={{
-                    borderColor:
-                      confirmedDelta > 0 || resolvedDelta > 0
-                        ? "var(--ok-border)"
-                        : "var(--warn-border)",
-                    backgroundColor:
-                      confirmedDelta > 0 || resolvedDelta > 0
-                        ? "var(--ok-bg)"
-                        : "var(--warn-bg)",
-                  }}
-                >
-                  <span className="text-[var(--text)]">
-                    <strong>
-                      {baseline.round === "call"
-                        ? "Call notes checked"
-                        : baseline.round === "link"
-                          ? "Link answers checked"
-                          : "Reply checked"}
-                    </strong>{" "}
-                    —{" "}
-                    {confirmedDelta > 0
-                      ? `${confirmedDelta} newly confirmed · `
-                      : "no new items confirmed · "}
-                    {stage3Count} {stage3Count === 1 ? "item" : "items"} still open.
-                  </span>
-                </div>
-              )}
-
-              {visualTraitsBlock && (
-                <div className="br-no-print">{visualTraitsBlock}</div>
-              )}
-
-              {/* Call sheet card */}
+              {/* Remaining call sheet only */}
               <section
                 className="br-no-print rounded-[12px] border p-5 sm:p-6"
                 style={{
                   backgroundColor:
-                    plan.conflictItems.length > 0
-                      ? "var(--danger-bg)"
-                      : "var(--bg-panel)",
+                    conflictCount > 0 ? "var(--danger-bg)" : "var(--bg-panel)",
                   borderColor:
-                    plan.conflictItems.length > 0
+                    conflictCount > 0
                       ? "var(--danger-border)"
                       : "var(--border-strong)",
                 }}
@@ -1026,7 +1061,7 @@ export function AskClientView({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h2 className="flex items-center gap-2 text-[16px] font-semibold text-[var(--text)]">
-                      {plan.conflictItems.length > 0 ? (
+                      {conflictCount > 0 ? (
                         <AlertTriangle
                           className="h-4 w-4"
                           style={{ color: "var(--danger)" }}
@@ -1038,10 +1073,10 @@ export function AskClientView({
                           strokeWidth={1.75}
                         />
                       )}
-                      Quick call sheet ({stage3Count})
+                      Call sheet ({stage3Count})
                     </h2>
                     <p className="mt-1 text-[13px] text-[var(--text-sec)]">
-                      Only items that need a conversation — settle conflicts inline or print this sheet.
+                      Only what still needs a quick conversation.
                     </p>
                   </div>
 
@@ -1062,12 +1097,11 @@ export function AskClientView({
                       className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13px] font-medium text-[var(--text)]"
                     >
                       <Printer className="h-4 w-4" strokeWidth={1.75} />
-                      Print Call Sheet
+                      Print call sheet
                     </button>
                   </div>
                 </div>
 
-                {/* Conflicts inline resolver */}
                 {plan.conflictItems.length > 0 && (
                   <div className="mt-4 space-y-2.5">
                     {plan.conflictItems.map((c) => (
@@ -1149,7 +1183,6 @@ export function AskClientView({
                   </div>
                 )}
 
-                {/* Other call topics (detail / still open / extra / visual) */}
                 {stage3Items.length > 0 && (
                   <ul className="mt-4 divide-y divide-[var(--border)] rounded-[9px] bg-[var(--bg-well)]/75 px-3.5">
                     {stage3Items.map(({ decision, question, reason }) => (
@@ -1273,28 +1306,16 @@ export function AskClientView({
                 </div>
               </section>
 
-              {/* After the call — re-check notes */}
+              {/* Single wrap-up call notes box */}
               <section className="br-no-print rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-5 sm:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-[15.5px] font-semibold text-[var(--text)]">
-                    After the call · save notes
-                  </h2>
-                  {sampleFollowUp && (
-                    <button
-                      type="button"
-                      onClick={() => setCallNotesText(sampleFollowUp)}
-                      className="br-press br-btn-ghost inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-xs font-medium text-[var(--accent-light)]"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      Fill sample call notes
-                    </button>
-                  )}
-                </div>
+                <h2 className="text-[15.5px] font-semibold text-[var(--text)]">
+                  {callNotesSaved ? "Update call notes" : "After the call · save notes"}
+                </h2>
                 <p className="mt-1 text-[13px] text-[var(--text-sec)]">
-                  Paste what you agreed on the call. We&apos;ll re-check everything and update the brief.
+                  Paste what you agreed on the call. Original quotes stay intact beside new answers.
                 </p>
 
-                <form onSubmit={handleRecheckCallNotes} className="mt-3">
+                <form onSubmit={handleSaveCallNotes} className="mt-3">
                   <textarea
                     value={callNotesText}
                     onChange={(e) => setCallNotesText(e.target.value)}
@@ -1317,16 +1338,13 @@ export function AskClientView({
                     </p>
                   )}
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-[var(--text-dim)]">
-                      Original quotes stay preserved beside new decisions.
-                    </span>
+                  <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="submit"
                       disabled={!callNotesText.trim()}
                       className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-[13px] font-semibold text-[#08080a] disabled:opacity-40"
                     >
-                      Recheck Call Notes
+                      Save call notes
                       <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
                     </button>
                   </div>
@@ -1335,17 +1353,14 @@ export function AskClientView({
             </>
           )}
 
-          {/* Stage 3 Bottom Bar */}
           <div className="br-no-print flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
             <button
               type="button"
-              onClick={() =>
-                canDoQuickStage ? goStage("reply") : onBackToReview()
-              }
+              onClick={() => (asyncRoundDone ? goStage("reply") : onBackToReview())}
               className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13.5px] font-medium text-[var(--text-sec)]"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-              {canDoQuickStage ? "Back to Check reply" : "Back to Review"}
+              {asyncRoundDone ? "Back to reply check" : "Back to check"}
             </button>
 
             <button
@@ -1353,12 +1368,180 @@ export function AskClientView({
               onClick={onGoToBrief}
               className="br-press inline-flex items-center gap-2 rounded-[9px] bg-[#f5f5f4] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] hover:bg-white"
             >
-              {allSettled ? "Open Final Brief" : "Open Brief (keep remaining TBC)"}
+              {allSettled ? "Open final brief" : "Open brief (keep remaining TBC)"}
               <ArrowRight className="h-4 w-4" strokeWidth={2} />
             </button>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Proportional scope bar + 3 visual count tiles replacing boring verified/unverified lists.
+ */
+function VisualScopeSummary({
+  confirmed,
+  ruledOut,
+  conflicts,
+  forCall,
+  callConfirmedDelta,
+}: {
+  confirmed: DecisionView[];
+  ruledOut: number;
+  conflicts: number;
+  forCall: number;
+  callConfirmedDelta: number | null;
+}) {
+  const total = Math.max(1, confirmed.length + ruledOut + conflicts + forCall);
+  const settledPct = Math.round(((confirmed.length + ruledOut) / total) * 100);
+  const shownChips = confirmed.slice(0, 4);
+  const extraCount = confirmed.length - shownChips.length;
+
+  return (
+    <section
+      aria-label="Scope progress summary"
+      className="br-no-print rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[15px] font-semibold text-[var(--text)] tabular-nums">
+            {settledPct}% settled
+          </span>
+          {ruledOut > 0 && (
+            <span className="text-xs text-[var(--text-dim)] tabular-nums">
+              · {ruledOut} excluded
+            </span>
+          )}
+          {callConfirmedDelta !== null && (
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+              style={{
+                backgroundColor:
+                  callConfirmedDelta > 0 ? "var(--ok-bg)" : "var(--warn-bg)",
+                color: callConfirmedDelta > 0 ? "var(--ok)" : "var(--warn)",
+              }}
+            >
+              {callConfirmedDelta > 0
+                ? `+${callConfirmedDelta} from call`
+                : "Call notes saved"}
+            </span>
+          )}
+        </div>
+        <span className="text-xs text-[var(--text-dim)] tabular-nums">
+          {confirmed.length + ruledOut} of {total} decided
+        </span>
+      </div>
+
+      {/* Stacked proportional status bar */}
+      <div
+        role="img"
+        aria-label={`${confirmed.length} confirmed, ${ruledOut} excluded, ${conflicts} conflicts, ${forCall} left for a call`}
+        className="mt-3 flex h-3 w-full gap-[2px] overflow-hidden rounded-full bg-[var(--bg-well)]"
+      >
+        {confirmed.length > 0 && (
+          <div
+            className="h-full"
+            style={{
+              width: `${(confirmed.length / total) * 100}%`,
+              backgroundColor: "var(--ok)",
+            }}
+          />
+        )}
+        {ruledOut > 0 && (
+          <div
+            className="h-full"
+            style={{
+              width: `${(ruledOut / total) * 100}%`,
+              backgroundColor: "var(--out)",
+            }}
+          />
+        )}
+        {conflicts > 0 && (
+          <div
+            className="h-full"
+            style={{
+              width: `${(conflicts / total) * 100}%`,
+              backgroundColor: "var(--clash)",
+            }}
+          />
+        )}
+        {forCall > 0 && (
+          <div
+            className="h-full"
+            style={{
+              width: `${(forCall / total) * 100}%`,
+              backgroundColor: "var(--ask)",
+            }}
+          />
+        )}
+      </div>
+
+      {/* Three visual count tiles */}
+      <div className="mt-4 grid grid-cols-3 gap-2.5">
+        <div className="rounded-[9px] bg-[var(--ok-bg)] p-3">
+          <p className="text-[11.5px] font-medium" style={{ color: "var(--ok)" }}>
+            Confirmed
+          </p>
+          <p className="mt-0.5 text-[24px] leading-none font-semibold text-[var(--text)] tabular-nums">
+            {confirmed.length}
+          </p>
+        </div>
+        <div
+          className="rounded-[9px] p-3"
+          style={{
+            backgroundColor:
+              conflicts > 0 ? "var(--danger-bg)" : "var(--bg-well)",
+          }}
+        >
+          <p
+            className="text-[11.5px] font-medium"
+            style={{ color: conflicts > 0 ? "var(--danger)" : "var(--text-dim)" }}
+          >
+            Conflicts
+          </p>
+          <p className="mt-0.5 text-[24px] leading-none font-semibold text-[var(--text)] tabular-nums">
+            {conflicts}
+          </p>
+        </div>
+        <div
+          className="rounded-[9px] p-3"
+          style={{
+            backgroundColor: forCall > 0 ? "var(--warn-bg)" : "var(--bg-well)",
+          }}
+        >
+          <p
+            className="text-[11.5px] font-medium"
+            style={{ color: forCall > 0 ? "var(--accent-light)" : "var(--text-dim)" }}
+          >
+            For call
+          </p>
+          <p className="mt-0.5 text-[24px] leading-none font-semibold text-[var(--text)] tabular-nums">
+            {forCall}
+          </p>
+        </div>
+      </div>
+
+      {/* Compact topic pills for confirmed items (no verbose checklist dump) */}
+      {confirmed.length > 0 && (
+        <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+          {shownChips.map((d) => (
+            <span
+              key={d.id}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--ok-border)] bg-[var(--ok-bg)] px-2.5 py-0.5 text-[11.5px] text-[var(--text-soft)]"
+            >
+              <Check className="h-3 w-3 shrink-0" style={{ color: "var(--ok)" }} strokeWidth={2.5} />
+              {d.title}
+            </span>
+          ))}
+          {extraCount > 0 && (
+            <span className="rounded-full bg-[var(--bg-well)] px-2.5 py-0.5 text-[11.5px] text-[var(--text-dim)]">
+              +{extraCount} more
+            </span>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
