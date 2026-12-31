@@ -223,7 +223,20 @@ export function AskClientView({
       plan.hasSubmittedLink
   );
   const [showMsgPreview, setShowMsgPreview] = useState(false);
-  const [lastRawUrl, setLastRawUrl] = useState<string | null>(null);
+  const linkSessionKey = `briefready.link.${project.id}`;
+  const [lastRawUrl, setLastRawUrl] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const saved = window.sessionStorage.getItem(linkSessionKey);
+      if (!saved) return null;
+      const stillActive = project.clientLinks.some(
+        (l) => !l.revokedAt && saved.includes(l.tokenPreview.slice(0, 6))
+      );
+      return stillActive ? saved : null;
+    } catch {
+      return null;
+    }
+  });
   const [copiedKey, setCopiedKey] = useState<"msg" | "url" | null>(null);
   const [replyText, setReplyText] = useState("");
   const [replySnapshot, setReplySnapshot] = useState<ReplySnapshot | null>(null);
@@ -377,42 +390,22 @@ export function AskClientView({
     ? Math.max(0, confirmedList.length - callSnapshot.confirmedCount)
     : 0;
 
-  // WhatsApp / email copy text — easy questions only, link attached if created
+  // Ready-to-send WhatsApp / email text — text questions only, never links or app notes
   const builtMessage = useMemo(() => {
     const chosen = plan.quickItems.filter(
       (q) => !directCallIds.has(q.decision.id) && !excludedIds.has(q.decision.id)
     );
-    const lines: string[] = [];
-    if (chosen.length === 0 && !willSendSketches) {
-      return "Select at least one quick question or create a link with sketches.";
-    }
-    if (chosen.length > 0) {
-      lines.push(
-        chosen.length === 1
-          ? "Hi! Before I quote, one quick question:"
-          : `Hi! Before I quote, ${chosen.length} quick questions:`
-      );
-      chosen.forEach((q, idx) => {
-        lines.push(`${idx + 1}. ${q.question}`);
-      });
-    } else {
-      lines.push(
-        "Hi! Before I quote, could you pick the visual style traits you prefer?"
-      );
-    }
-    if (lastRawUrl) {
-      lines.push("");
-      lines.push(
-        willSendSketches
-          ? `Easier on your phone (includes 3 layout sketches): ${lastRawUrl}`
-          : `Or reply cleanly here (no login needed): ${lastRawUrl}`
-      );
-    } else if (willSendSketches) {
-      lines.push("");
-      lines.push("Create the client link above to include the 3 layout sketches.");
-    }
+    if (chosen.length === 0) return "";
+    const lines: string[] = [
+      chosen.length === 1
+        ? "Hi! Before I quote, one quick question:"
+        : `Hi! Before I quote, ${chosen.length} quick questions:`,
+    ];
+    chosen.forEach((q, idx) => {
+      lines.push(`${idx + 1}. ${q.question}`);
+    });
     return lines.join("\n");
-  }, [plan.quickItems, directCallIds, excludedIds, willSendSketches, lastRawUrl]);
+  }, [plan.quickItems, directCallIds, excludedIds]);
 
   async function copyToClipboard(
     text: string,
@@ -442,6 +435,9 @@ export function AskClientView({
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const url = `${origin}/c/${rawToken}`;
     setLastRawUrl(url);
+    try {
+      window.sessionStorage.setItem(linkSessionKey, url);
+    } catch {}
     setHasSentFirstAsk(true);
     onToast("Client link created — copy and send it");
   }
@@ -895,7 +891,7 @@ export function AskClientView({
                       "WhatsApp message copied"
                     )
                   }
-                  disabled={selectedQuick.length === 0 && !willSendSketches}
+                  disabled={selectedQuick.length === 0}
                   className="br-press br-btn-subtle inline-flex items-center gap-2 rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-[13.5px] font-medium text-[var(--text)] disabled:opacity-45"
                 >
                   {copiedKey === "msg" ? (
@@ -909,16 +905,24 @@ export function AskClientView({
                   {copiedKey === "msg" ? "Copied!" : "Copy message"}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShowMsgPreview((v) => !v)}
-                  className="br-press ml-auto text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
-                >
-                  {showMsgPreview ? "Hide text" : "View text"}
-                </button>
+                {selectedQuick.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowMsgPreview((v) => !v)}
+                    className="br-press ml-auto text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
+                  >
+                    {showMsgPreview ? "Hide text" : "View text"}
+                  </button>
+                )}
               </div>
 
-              {showMsgPreview && (
+              {willSendSketches && (
+                <p className="mt-2.5 text-xs text-[var(--text-dim)]">
+                  Layout sketches are shared through the client link — copied message contains text questions only.
+                </p>
+              )}
+
+              {showMsgPreview && builtMessage && (
                 <pre className="br-view-enter mt-3 overflow-x-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-[8px] bg-[var(--bg-well)] p-3.5 font-sans text-[13px] leading-relaxed text-[var(--text-soft)]">
                   {builtMessage}
                 </pre>
@@ -955,6 +959,12 @@ export function AskClientView({
                       Open link
                     </a>
                   </div>
+                  <p className="w-full text-xs leading-relaxed text-[var(--text-soft)]">
+                    This link opens the client questionnaire. Once completed, answers are fetched back into the app automatically.{" "}
+                    <span className="text-[var(--text-dim)]">
+                      (Same browser only until backend hosting is live.)
+                    </span>
+                  </p>
                 </div>
               )}
 
@@ -986,7 +996,15 @@ export function AskClientView({
                       </div>
                       <button
                         type="button"
-                        onClick={() => onRevokeLink(link.id)}
+                        onClick={() => {
+                          if (lastRawUrl?.includes(link.tokenPreview.slice(0, 6))) {
+                            setLastRawUrl(null);
+                            try {
+                              window.sessionStorage.removeItem(linkSessionKey);
+                            } catch {}
+                          }
+                          onRevokeLink(link.id);
+                        }}
                         aria-label="Delete link"
                         className="br-press rounded-[6px] p-1.5 text-[var(--text-dim)] hover:text-[var(--danger)]"
                       >
@@ -1479,19 +1497,14 @@ export function AskClientView({
                               setNoteMap((p) => ({ ...p, [c.id]: e.target.value }))
                             }
                             aria-label={`Note about ${c.decisionTitle}`}
-                            placeholder={c.acrossTopics ? "Type the agreed answer" : "Optional note"}
+                            placeholder={
+                              c.acrossTopics
+                                ? "Type agreed answer (saved on Validate & update)"
+                                : "Optional note"
+                            }
                             className="w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg-rail)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] sm:w-auto sm:flex-1"
                           />
-                          {c.acrossTopics ? (
-                            <button
-                              type="button"
-                              disabled={!noteMap[c.id]?.trim()}
-                              onClick={() => onAnswer(c.decision, noteMap[c.id].trim())}
-                              className="br-press br-btn-subtle rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)] disabled:opacity-50"
-                            >
-                              Save answer
-                            </button>
-                          ) : (
+                          {!c.acrossTopics && (
                             <>
                               <button
                                 type="button"
