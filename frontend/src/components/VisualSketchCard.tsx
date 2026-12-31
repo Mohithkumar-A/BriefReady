@@ -4,7 +4,7 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { LayoutSketch } from "@/lib/sketches";
 import { Stance } from "./useProjectActions";
 
-function SketchWireframe({ variant }: { variant: LayoutSketch["variant"] }) {
+export function SketchWireframe({ variant }: { variant: LayoutSketch["variant"] }) {
   if (variant === "editorial") {
     return (
       <svg

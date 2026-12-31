@@ -13,13 +13,13 @@ export const metadata: Metadata = {
 
 export default function Page() {
   return (
-    <div className="min-h-screen px-4 pt-5 pb-16 sm:px-6">
-      <header className="mx-auto flex max-w-[44rem] items-center gap-2.5 text-lead font-bold">
+    <div className="min-h-screen overflow-x-clip px-4 pt-5 pb-16 sm:px-6">
+      <header className="mx-auto flex max-w-[48rem] items-center gap-2.5 text-lead font-bold">
         <BrandMark />
         BriefReady
       </header>
       <main className="mt-8">
-        <Suspense fallback={<p className="mx-auto max-w-[44rem] text-soft">Opening your questions…</p>}>
+        <Suspense fallback={<p className="mx-auto max-w-[48rem] text-soft">Opening your questions…</p>}>
           <ClientLinkPage />
         </Suspense>
       </main>
