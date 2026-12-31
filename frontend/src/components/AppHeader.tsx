@@ -1,9 +1,10 @@
 "use client";
 
-import { Check, ChevronDown, Download, Folder, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronDown, CircleHelp, Download, Folder, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Project } from "@/lib/schema";
 import { BrandMark } from "./BrandMark";
+import { showWalkthrough } from "./Walkthrough";
 
 export type Step = "start" | "check" | "ask" | "brief";
 
@@ -49,7 +50,7 @@ export function AppHeader({
           <span className="hidden sm:inline">BriefReady</span>
         </button>
 
-        <nav aria-label="Steps" className="shrink-0">
+        <nav aria-label="Steps" data-tour="steps" className="shrink-0">
           <ol className="relative grid h-full grid-cols-4">
             {STEPS.map((s) => {
               const open = s.key === "start" || project !== null;
@@ -81,6 +82,16 @@ export function AppHeader({
             />
           </ol>
         </nav>
+
+        <button
+          type="button"
+          onClick={showWalkthrough}
+          aria-label="Show me around this screen"
+          title="Show me around this screen"
+          className="-mr-1 ml-auto inline-flex w-[min(2.75rem,10vw)] shrink-0 items-center justify-center text-dim transition-colors hover:text-text"
+        >
+          <CircleHelp size={20} aria-hidden="true" />
+        </button>
 
         {projects.length > 0 && (
           <ProjectMenu
@@ -145,7 +156,7 @@ function ProjectMenu({
     "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-raised-hover";
 
   return (
-    <div ref={rootRef} className="relative ml-auto flex min-w-0 items-center">
+    <div ref={rootRef} className="relative flex min-w-0 items-center">
       <button
         ref={buttonRef}
         type="button"

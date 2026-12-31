@@ -8,6 +8,7 @@ import { downloadTextFile, mergeImported } from "@/lib/storage";
 import { workspace } from "@/lib/workspace";
 import { linkApi, readBasic, readMore, staysPrivate } from "@/lib/api";
 import { clearTabData } from "@/lib/drafts";
+import { Walkthrough } from "./Walkthrough";
 import { AppHeader, Step } from "./AppHeader";
 import { AskClientView } from "./AskClientView";
 import { BriefView } from "./BriefView";
@@ -284,7 +285,8 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
           />
         )}
       </main>
-
+      {/* The Ask screen has three stages and explains each one itself. */}
+      {step !== "ask" && <Walkthrough key={step} screen={step} />}
 
       <div
         role="status"

@@ -241,7 +241,7 @@ export function CheckScreen({
       <h1 className="sr-only">Check the message</h1>
 
       <aside aria-label="What your client wrote" className="max-lg:hidden">
-        <div className="sticky top-[52px] max-h-[calc(100dvh-52px)] overflow-y-auto px-6 py-8 xl:px-10">
+        <div className="sticky top-[52px] max-h-[calc(100dvh-52px)] overflow-y-auto px-6 py-8 xl:px-10" data-tour="words">
           <p className="mb-4 text-xs text-dim">
             Click any underlined phrase to jump to that point.
           </p>
@@ -251,6 +251,7 @@ export function CheckScreen({
               <button
                 type="button"
                 onClick={askAll}
+                data-tour="ask-all"
                 className="btn btn-second min-h-11 w-full justify-center gap-2 px-4 text-sm whitespace-nowrap"
               >
                 <MessageCircleQuestionMark size={16} aria-hidden="true" />
@@ -269,7 +270,7 @@ export function CheckScreen({
         <div className="mx-auto max-w-[52rem]">
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
             <h2 className="min-w-0 text-title font-semibold tracking-[-0.02em] break-words">{project.title}</h2>
-            <div className="-mr-2.5 flex flex-wrap items-center gap-1 max-sm:-ml-0 max-sm:w-full max-sm:justify-between">
+            <div data-tour="left" className="-mr-2.5 flex flex-wrap items-center gap-1 max-sm:-ml-0 max-sm:w-full max-sm:justify-between">
               <p aria-live="polite" className="font-medium whitespace-nowrap text-ink-soft tabular-nums">
                 {blanks === 0 ? "No blanks left" : `${count(blanks, "blank")} left`}
               </p>
@@ -397,7 +398,7 @@ function PhoneWords({
       .map((line) => ({ m, line }))
   );
   return (
-    <div className="sticky top-[52px] z-10 bg-bg px-4 pt-3 pb-1 lg:hidden">
+    <div data-tour="words" data-tour-bar className="sticky top-[52px] z-10 bg-bg px-4 pt-3 pb-1 lg:hidden">
       <div className={`words text-[1.0625rem] leading-[1.65] ${whole ? "max-h-[55dvh]" : "max-h-32"} overflow-y-auto`} tabIndex={0} role="region" aria-label="What your client wrote">
         {whole ? (
           <Words
@@ -545,7 +546,7 @@ function OpenBlank({
   const ready = text.trim() !== "";
 
   return (
-    <div className="unfold -mx-3 my-1 rounded-xl bg-paper-well px-3 pt-4 pb-2 sm:-mx-6 sm:px-6 sm:pt-5">
+    <div data-tour="point" className="unfold -mx-3 my-1 rounded-xl bg-paper-well px-3 pt-4 pb-2 sm:-mx-6 sm:px-6 sm:pt-5">
       <p className="font-medium text-ink-ask">{d.title}</p>
       <h4 tabIndex={-1} className="mt-0.5 text-[1.5rem] leading-tight font-semibold tracking-[-0.015em]">
         {sides ? `${sides.findingA.quote} or ${sides.findingB.quote}?` : d.isCustom ? d.preparedQuestion : d.ask}
@@ -624,7 +625,7 @@ function OpenBlank({
         </button>
       </form>
 
-      <div className="mt-2 -mx-2 flex flex-wrap items-center sm:-mx-2.5">
+      <div data-tour="point-more" className="mt-2 -mx-2 flex flex-wrap items-center sm:-mx-2.5">
         {!first && (
           <button type="button" onClick={onBack} className="btn btn-plain max-sm:px-2">
             Back

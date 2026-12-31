@@ -798,7 +798,7 @@ export function deriveProject(project: Project): DerivedProject {
     pushCheck(
       "dec:pages",
       pages.status === "confirmed"
-        ? `Pages: ${pages.briefLine}`
+        ? /^\d+\s+(?:pages?|screens?)\b/i.test(pages.briefLine) ? pages.briefLine : `Pages: ${pages.briefLine}`
         : "Final list of pages (to be confirmed)",
       pages.status,
       pages.sourceBadge ?? "Not mentioned yet"
@@ -880,7 +880,7 @@ export function deriveProject(project: Project): DerivedProject {
     pushCheck(
       "dec:content_owner",
       content.status === "confirmed"
-        ? `Text and photos received: ${content.briefLine}`
+        ? `Text and photos received: ${/\b(?:I|we)\b/i.test(content.briefLine) ? `“${content.briefLine}”` : content.briefLine}`
         : "Text and photos received (to be confirmed)",
       content.status,
       content.sourceBadge ?? "Not mentioned yet"

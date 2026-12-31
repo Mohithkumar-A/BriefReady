@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deriveProject } from "./derive";
+import { formatBriefMarkdown } from "./format";
 import { distinctPhrases } from "./text";
 import { at, decision, makeProject, review, withChoice } from "./testing";
 
@@ -181,5 +182,31 @@ describe("one thing is listed once", () => {
     expect(distinctPhrases(["booking", "map"])).toEqual(["booking", "map"]);
     expect(distinctPhrases(["booking", "facebook page"])).toEqual(["booking", "facebook page"]);
     expect(distinctPhrases(["booking", "book a table"])).toEqual(["book a table"]);
+  });
+});
+
+describe("a reader who sees the brief for the first time", () => {
+  const brief = (text: string) => {
+    const project = makeProject(text);
+    return formatBriefMarkdown(project, deriveProject(project));
+  };
+  const text =
+    "We need a website with 5 pages.\nActually 8 pages.\nWe don't need a blog.\nBudget is ₹45,000.\nI will send all the text and photos.";
+
+  it("learns first what is clear and what is open", () => {
+    const md = brief(text);
+    expect(md).toMatch(/\*\*At a glance:\*\* \d+ points? (?:is|are) clear, \d+ (?:is|are) still open and 1 thing is not included\./);
+    expect(md.indexOf("**Still open:**")).toBeLessThan(md.indexOf("## 1."));
+  });
+
+  it("is told plainly about clashes, exclusions and who is speaking", () => {
+    const md = brief(text);
+    expect(md).toContain('the client gave two answers: "5 pages" and "8 pages"');
+    expect(md).toContain('- "blog": the client does not want this');
+    expect(md).toContain("(Quoted from the request, the client is speaking)");
+  });
+
+  it("does not read the same words twice", () => {
+    expect(brief(text)).toContain("- **Budget:** ₹45,000 (Quoted from the request)\n");
   });
 });

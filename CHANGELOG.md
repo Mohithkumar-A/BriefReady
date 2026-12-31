@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0 (2027-01-01)
+
+- **A walkthrough on every screen.** The first time a screen opens, the page goes dark and out of focus except for one part at a time, with a short note and an arrow. It can be skipped, and the **?** button at the top shows it again.
+- **A brief that explains itself.** It starts with how much is clear and what is still open, each heading says in plain words what it holds, and clashes and exclusions are full sentences. No answer is printed twice, and it says when "I" is the client.
+
 ## 2.2.3 (2027-01-01)
 
 - **Call notes are never lost:** a note that fits no point of the brief is always kept under Remarks.

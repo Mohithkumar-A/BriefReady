@@ -16,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { formatBriefMarkdown } from "@/lib/format";
+import { atAGlance, BRIEF_SECTIONS, clientIsSpeaking, formatBriefMarkdown, saysTheQuote } from "@/lib/format";
 import { htmlToMarkdown, sanitizeHtml } from "@/lib/html";
 import { valuesDisagree } from "@/lib/rules";
 import { BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
@@ -179,6 +179,20 @@ function RichEditable({
   );
 }
 
+/** The name a professional expects, and beside it what it means. */
+function SectionHeading({ n }: { n: number }) {
+  const { title, plain } = BRIEF_SECTIONS[n - 1];
+  return (
+    <h2
+      className="flex flex-wrap items-baseline gap-x-2 text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+      style={{ color: "var(--doc-text-dim)" }}
+    >
+      {n}. {title}
+      <span className="text-[13px] font-normal tracking-normal normal-case">{plain}</span>
+    </h2>
+  );
+}
+
 /**
  * Editable decision row inside the printable freelancer brief.
  * Shows the client's exact quote inline right below the editable value
@@ -230,15 +244,16 @@ function BriefFieldRow({
     d.quotes.every((q) => valuesDisagree(d.id, value, q));
 
   const placeholder = isConflict
-    ? `Pick final answer ("${d.conflict!.findingA.quote}" vs "${d.conflict!.findingB.quote}")`
+    ? "Not decided yet. Type the final answer…"
     : traitSummary
       ? `Visual direction (${traitSummary}) — click to add summary…`
       : d.status === "unclear" && d.originalQuote
-        ? `Clarify "${d.originalQuote}" — click to type…`
-        : "To be confirmed — click to fill…";
+        ? "Not clear yet. Type the answer…"
+        : "To be confirmed. Type the answer…";
 
   return (
     <div
+      data-tour={isConfirmed ? "line" : "line-open"}
       className="br-keep-together grid grid-cols-1 gap-1 rounded-[6px] px-2.5 py-2.5 transition-colors duration-150 sm:grid-cols-[185px_minmax(0,1fr)] sm:items-baseline sm:gap-5"
       style={{
         borderTop: isFirst ? "none" : "1px solid var(--doc-border)",
@@ -279,7 +294,8 @@ function BriefFieldRow({
         >
           {isConflict && d.conflict && (
             <span style={{ color: "var(--doc-danger)" }}>
-              Conflict — both quotes kept: &ldquo;{d.conflict.findingA.quote}&rdquo; (L{d.conflict.findingA.line}) vs &ldquo;{d.conflict.findingB.quote}&rdquo; (L{d.conflict.findingB.line})
+              {d.conflict.acrossTopics ? "These do not fit together: " : "The client gave two answers: "}
+              &ldquo;{d.conflict.findingA.quote}&rdquo; and &ldquo;{d.conflict.findingB.quote}&rdquo;
             </span>
           )}
           {againstClient && (
@@ -287,8 +303,8 @@ function BriefFieldRow({
               Your client said something else
             </span>
           )}
-          {!isConflict && d.quotes.length > 0 && (
-            <span>Source: {d.quotes.map((q) => `“${q}”`).join(", ")}</span>
+          {!isConflict && d.quotes.length > 0 && (isOpen || value !== d.briefLine || !saysTheQuote(d)) && (
+            <span>{isOpen ? "The client only said" : "The client wrote"}: {d.quotes.map((q) => `“${q}”`).join(", ")}</span>
           )}
           {d.sourceBadge && !isOpen && (
             <span
@@ -302,6 +318,7 @@ function BriefFieldRow({
               }}
             >
               {d.sourceBadge}
+              {clientIsSpeaking(d) && value === d.briefLine && " · the client is speaking"}
             </span>
           )}
           {!isConflict && d.status === "unclear" && !d.originalQuote && !hasTraits && (
@@ -313,7 +330,7 @@ function BriefFieldRow({
             </span>
           )}
           {d.status === "missing" && !d.editedText && !hasTraits && (
-            <span>Not mentioned in request</span>
+            <span>The client has not mentioned this</span>
           )}
           {!isConflict && !isOpen && d.alsoUnclear.length > 0 && (
             <span style={{ color: "var(--doc-warn)" }}>
@@ -442,6 +459,7 @@ export function BriefView({
   // Call notes are the freelancer's own words, so they are not shown here.
   const clientMessages = project.messages.filter((m) => m.kind !== "call_notes");
   const askQuestionCount = derived.openQuestions.length;
+  const glance = atAGlance(derived);
   const formattedDate = useMemo(
     () =>
       new Date(project.createdAt).toLocaleDateString(undefined, {
@@ -555,10 +573,10 @@ export function BriefView({
     <div className="flex min-h-[calc(100vh-52px)] flex-col bg-[#070709]">
       <h1 className="sr-only">The brief</h1>
       {/* Calm, spacious action bar with BIG, obvious buttons for first-time judges */}
-      <div className="br-no-print z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm md:sticky md:top-[52px]">
+      <div data-tour-bar className="br-no-print z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm md:sticky md:top-[52px]">
         <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           {/* Left: simple insert + minimal text formatting + Paper/Dark */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div data-tour="edit-tools" className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleAddSection}
@@ -632,7 +650,7 @@ export function BriefView({
           </div>
 
           {/* Right: BIG, unmistakable primary actions */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div data-tour="share" className="flex flex-wrap items-center gap-2">
             {askQuestionCount > 0 && (
               <button
                 type="button"
@@ -719,7 +737,10 @@ export function BriefView({
                       : "var(--doc-warn)",
                   }}
                 />
-                {derived.readinessLabel}
+                <span className="br-no-print">{derived.readinessLabel}</span>
+                <span className="br-print-only">
+                  {derived.readyToQuote ? "Main points clear" : `Draft: ${derived.readinessLabel.replace(" before you quote", "")}`}
+                </span>
               </span>
             </div>
 
@@ -800,14 +821,31 @@ export function BriefView({
             </div>
           </header>
 
+          <section
+            data-tour="glance"
+            aria-label="At a glance"
+            className="br-keep-together mt-6 rounded-[8px] px-3.5 py-3 text-[14px] leading-relaxed"
+            style={{ backgroundColor: "var(--doc-surface)", color: "var(--doc-text-soft)" }}
+          >
+            <p>
+              <span className="font-semibold" style={{ color: "var(--doc-text)" }}>
+                At a glance:
+              </span>{" "}
+              {glance.summary}
+            </p>
+            {glance.open.length > 0 && (
+              <p className="mt-0.5">
+                <span className="font-medium" style={{ color: "var(--doc-text)" }}>
+                  Still open:
+                </span>{" "}
+                {glance.open.join(", ")}
+              </p>
+            )}
+          </section>
+
           {/* 1. Overview & Goals */}
           <section className="mt-8">
-            <h2
-              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
-              style={{ color: "var(--doc-text-dim)" }}
-            >
-              1. Overview &amp; Goals
-            </h2>
+            <SectionHeading n={1} />
             <RichEditable
               html={project.briefSummary ?? ""}
               label="Project summary"
@@ -840,12 +878,7 @@ export function BriefView({
 
           {/* 2. Scope of Work */}
           <section className="mt-9">
-            <h2
-              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
-              style={{ color: "var(--doc-text-dim)" }}
-            >
-              2. Scope of Work
-            </h2>
+            <SectionHeading n={2} />
             <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
               {[...scopeRows, ...customDecisionRows].map((d, i) => (
                 <BriefFieldRow
@@ -861,19 +894,14 @@ export function BriefView({
           </section>
 
           {/* 3. Out of Scope (Exclusions) — ONLY explicitly ruled-out items */}
-          <section className="mt-9">
-            <h2
-              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
-              style={{ color: "var(--doc-text-dim)" }}
-            >
-              3. Out of Scope (Exclusions)
-            </h2>
+          <section data-tour="excluded" className="mt-9">
+            <SectionHeading n={3} />
             {derived.exclusions.length === 0 ? (
               <p
                 className="mt-2 px-2 text-[13.5px] italic"
                 style={{ color: "var(--doc-text-dim)" }}
               >
-                Nothing explicitly ruled out yet. Unmentioned items stay To be confirmed until agreed.
+                The client has not ruled anything out yet.
               </p>
             ) : (
               <ul
@@ -882,16 +910,10 @@ export function BriefView({
               >
                 {derived.exclusions.map((ex, i) => (
                   <li key={`${ex.decision}-${i}`}>
-                    <span className="font-medium" style={{ color: "var(--doc-text)" }}>
-                      {ex.title}:
-                    </span>{" "}
-                    {ex.line > 0 && !ex.byYou ? (
-                      <>
-                        excluded based on &ldquo;{ex.quote}&rdquo; (line {ex.line})
-                      </>
-                    ) : (
-                      `excluded by you${ex.quote ? `: ${ex.quote}` : ""}`
-                    )}
+                    <span className="font-medium first-letter:uppercase inline-block" style={{ color: "var(--doc-text)" }}>
+                      {ex.quote || ex.title}
+                    </span>
+                    {ex.line > 0 && !ex.byYou ? " · the client does not want this" : " · left out by the freelancer"}
                   </li>
                 ))}
               </ul>
@@ -900,12 +922,7 @@ export function BriefView({
 
           {/* 4. Timeline, Budget & Client Responsibilities */}
           <section className="mt-9">
-            <h2
-              className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
-              style={{ color: "var(--doc-text-dim)" }}
-            >
-              4. Timeline, Budget &amp; Responsibilities
-            </h2>
+            <SectionHeading n={4} />
             <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
               {logisticsRows.map((d, i) => (
                 <BriefFieldRow
@@ -923,12 +940,7 @@ export function BriefView({
           {/* 5. Acceptance Criteria (Definition of Done) */}
           {acceptanceRows.length > 0 && (
             <section className="mt-9">
-              <h2
-                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
-                style={{ color: "var(--doc-text-dim)" }}
-              >
-                5. Acceptance Criteria (Definition of Done)
-              </h2>
+              <SectionHeading n={5} />
               <div className="mt-2" style={{ borderTop: "1px solid var(--doc-border)" }}>
                 {acceptanceRows.map((d, i) => (
                   <BriefFieldRow
@@ -945,14 +957,9 @@ export function BriefView({
           )}
 
           {/* 6. Deliverables Checklist — concrete handover items only */}
-          <section className="mt-9">
+          <section data-tour="checklist" className="mt-9">
             <div className="flex items-center justify-between gap-2">
-              <h2
-                className="text-[12.5px] font-semibold tracking-[0.05em] uppercase"
-                style={{ color: "var(--doc-text-dim)" }}
-              >
-                6. Deliverables Checklist
-              </h2>
+              <SectionHeading n={6} />
               <span
                 className="font-mono text-[11.5px] tabular-nums"
                 style={{ color: "var(--doc-text-dim)" }}
@@ -1094,6 +1101,7 @@ export function BriefView({
 
           {/* Client & Freelancer Sign-Off Block (authentic closing for printable PDF) */}
           <footer
+            data-tour="sign"
             className="mt-12 grid grid-cols-1 gap-8 pt-7 sm:grid-cols-2"
             style={{ borderTop: "1px solid var(--doc-border-strong)" }}
           >
