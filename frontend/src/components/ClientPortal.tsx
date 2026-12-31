@@ -11,7 +11,7 @@ import {
   Plus,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { LAYOUT_SKETCHES, LayoutSketch } from "@/lib/sketches";
+import { LayoutSketch, sketchesById } from "@/lib/sketches";
 import { amountOf, isReversedRange, todayIso } from "@/lib/answers";
 import { useDraft } from "@/lib/drafts";
 import { ClientAnswer, ClientQuestion } from "@/lib/wire";
@@ -177,7 +177,7 @@ export function ClientPortal({
   sketchIds: string[];
   onSubmit: (answers: ClientAnswer[], callRequested: boolean) => Promise<void>;
 }) {
-  const sketches = LAYOUT_SKETCHES.filter((s) => sketchIds.includes(s.id));
+  const sketches = sketchesById(sketchIds);
   const includeSketches = sketches.length > 0;
   const [sending, setSending] = useState(false);
   const cards: Card[] = [
@@ -206,7 +206,7 @@ export function ClientPortal({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const idx = Number(e.key) - 1;
-      const chosen = LAYOUT_SKETCHES.filter((s) => sketchIds.includes(s.id))[idx];
+      const chosen = sketchesById(sketchIds)[idx];
       if (chosen) {
         setPickedSketchId((prev) => (prev === chosen.id ? null : chosen.id));
       }
@@ -396,6 +396,7 @@ export function ClientPortal({
                         <span className="mt-0.5 block text-xs leading-snug text-dim">
                           {sketch.summary}
                         </span>
+                        <span className="sr-only">{sketch.altDescription}</span>
                       </span>
                       <span
                         className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
@@ -599,7 +600,8 @@ function QuizField({
   value: string;
   onChange: (next: string) => void;
 }) {
-  const id = question.decision;
+  // A question about two topics is answered in the client's own words.
+  const id = question.also ? "" : question.decision;
 
   if (id === "budget") {
     return <BudgetRangeInput value={value} onChange={onChange} />;
@@ -613,7 +615,7 @@ function QuizField({
     return <DeadlineDateInput value={value} onChange={onChange} />;
   }
 
-  const options = getOptionsForQuestion(question);
+  const options = question.also ? null : getOptionsForQuestion(question);
   if (options) {
     return <AgentOptionList options={options} value={value} onChange={onChange} />;
   }

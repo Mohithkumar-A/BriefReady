@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 (2026-12-31)
+
+- **Friendlier client questions.** AI rewords the questions; rules decide what is asked. A question that adds a number, a name or advice, or drops the client's own words, is not used. The original words are one tap away.
+- **Fewer questions.** When there are more than five, closely related topics share one question, and the answer counts for both.
+- **Sketches that suit the project.** Three new ones (a calendar, a product grid and a long page), and rules that pick the best three for a clinic, shop, restaurant, portfolio, app or booking business.
+- Screen readers hear a description of every sketch.
+
 ## 2.1.0 (2026-12-31)
 
 - **Two readers together.** The built-in reader shows its result at once. The AI reads in the background and adds what was missed, without undoing an answer already given.

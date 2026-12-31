@@ -82,15 +82,23 @@ export function applyClientAnswers(
     // Another tab may have brought them in already.
     if (!project || !link || link.submittedAt || link.revokedAt) return store;
     applied = true;
-    const asked = [...link.questionDecisions, ...(link.includeSketches ? ["look_and_feel"] : [])];
-    const given = new Set(results.answers.map((a) => a.decision));
+    // One answer to a joined question counts for both of its topics.
+    const answers = results.answers.flatMap((a) => {
+      const also = link.joined?.[a.decision];
+      return also ? [a, { ...a, decision: also }] : [a];
+    });
+    const asked = [
+      ...link.questionDecisions.flatMap((id) => [id, link.joined?.[id] ?? []].flat()),
+      ...(link.includeSketches ? ["look_and_feel"] : []),
+    ];
+    const given = new Set(answers.map((a) => a.decision));
     const skipped = results.callRequested ? asked.filter((d) => !given.has(d)) : [];
     const next: Project = {
       ...project,
       choices: [
         ...project.choices,
         ...stamped([
-          ...results.answers.map((a): NewChoice => ({
+          ...answers.map((a): NewChoice => ({
             type: "client_confirm_answer",
             decision: a.decision,
             answerText: a.text,
@@ -298,6 +306,9 @@ export function useProjectActions(projectId: string) {
               ownerKey: owner.rawToken,
               questionDecisions: questions.map((q) => q.decision),
               includeSketches: sketchIds.length > 0,
+              joined: Object.fromEntries(
+                questions.flatMap((q) => (q.also ? [[q.decision, q.also]] : []))
+              ),
               createdAt: new Date().toISOString(),
               expiresAt,
               revokedAt: null,

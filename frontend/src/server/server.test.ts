@@ -7,6 +7,7 @@ import { POST as create } from "@/app/api/links/create/route";
 import { POST as remove } from "@/app/api/links/delete/route";
 import { POST as open } from "@/app/api/links/open/route";
 import { POST as results } from "@/app/api/links/results/route";
+import { POST as reword } from "@/app/api/questions/route";
 import { POST as read } from "@/app/api/read/route";
 import { query } from "./db";
 import { checkFindings } from "./reading";
@@ -204,6 +205,34 @@ describe("what the server accepts", () => {
     expect((await call(open, { token: "a".repeat(5000) })).status).toBe(413);
     expect((await call(read, { text: "x".repeat(8001), topics: [] })).status).toBe(400);
     expect((await call(open, { token: l.token })).headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("rewording the client's questions", () => {
+  const questions = [
+    { decision: "approver", question: "Who has the final say and approves the work?", quotes: [] },
+    { decision: "budget", question: 'You mentioned "around ₹45,000". What is your budget?', quotes: ["around ₹45,000"] },
+  ];
+  const reply = (q: unknown[]) => ({ content: JSON.stringify({ q }) });
+
+  it("uses only what passes the rules, one question at a time", async () => {
+    replies = [reply([
+      ["approver", "Who will give the final yes?"],
+      ["budget", "Is ₹90,000 all right?"],
+      ["deadline", "When do you need it?"],
+      ["approver", "Who is the boss?"],
+      "nonsense",
+    ])];
+    const r = await call(reword, { questions });
+    expect(r.body).toEqual({ words: { approver: "Who will give the final yes?" } });
+  });
+
+  it("falls back to the prepared questions without an error", async () => {
+    replies = [{ status: 401 }];
+    expect((await call(reword, { questions })).body).toEqual({ words: {} });
+    process.env.AI_ENABLED = "false";
+    expect((await call(reword, { questions })).body).toEqual({ words: {} });
+    expect((await call(reword, { questions: [] })).status).toBe(400);
   });
 });
 

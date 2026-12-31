@@ -29,6 +29,8 @@ export const ClientQuestionSchema = z.object({
   question: z.string().min(1).max(600),
   quickAnswers: z.array(z.string().min(1).max(300)).max(8),
   isConflict: z.boolean().optional(),
+  /** A second, closely related topic that the same answer covers. */
+  also: decisionId.optional(),
 });
 export type ClientQuestion = z.infer<typeof ClientQuestionSchema>;
 
@@ -88,4 +90,21 @@ export const ResultsReply = z.discriminatedUnion("state", [
   z.object({ state: z.literal("gone") }),
 ]);
 export type LinkResults = Extract<z.infer<typeof ResultsReply>, { state: "answered" }>;
+export const RewordRequest = z.object({
+  questions: z
+    .array(
+      z.object({
+        decision: decisionId,
+        question: z.string().min(1).max(600),
+        quotes: z.array(z.string().max(400)).max(8),
+      })
+    )
+    .min(1)
+    .max(MAX_LINK_QUESTIONS),
+});
+export type Rewordable = z.infer<typeof RewordRequest>["questions"][number];
+export const RewordReply = z.object({
+  words: z.record(z.string(), z.string().min(1).max(200)),
+});
+
 export const DeleteLinkReply = z.object({ deleted: z.literal(true) });

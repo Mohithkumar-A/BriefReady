@@ -187,6 +187,8 @@ export const ClientLinkSchema = z.object({
   clientNote: z.string().optional(),
   /** Collects the answers and deletes the link. Links from before the server have none. */
   ownerKey: z.string().optional(),
+  /** Topics asked together with another one: { asked: also covered }. */
+  joined: z.record(z.string(), z.string()).optional(),
 });
 export type ClientLink = z.infer<typeof ClientLinkSchema>;
 

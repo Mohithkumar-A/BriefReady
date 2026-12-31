@@ -74,6 +74,22 @@ describe("answers collected from a client link", () => {
     expect(saved().clientLinks[0].clientNote).toContain("requested a call");
   });
 
+  it("count for both topics of a joined question", () => {
+    const p = open({ questionDecisions: ["goal_audience"], joined: { goal_audience: "features" } });
+    applyClientAnswers(p.id, link.id, {
+      answers: [{ decision: "goal_audience", text: "Families, to book a visit" }],
+      callRequested: true,
+      submittedAt: "2026-12-31T10:00:00.000Z",
+    });
+    const d = deriveProject(saved());
+    for (const id of ["goal_audience", "features"]) {
+      expect(decision(d, id)).toMatchObject({
+        briefLine: "Families, to book a visit", sourceBadge: "Confirmed by the client",
+      });
+    }
+    expect(saved().choices.some((c) => c.type === "route_to_call")).toBe(false);
+  });
+
   it("stay when the answered link is deleted, and the round stays finished", () => {
     const p = open();
     send(p);

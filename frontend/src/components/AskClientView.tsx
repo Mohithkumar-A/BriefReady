@@ -18,13 +18,20 @@ import {
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
 import { linesFound, Reading } from "@/lib/api";
-import { buildEscalationPlan, CallItem, clientQuestions } from "@/lib/ask-plan";
+import {
+  buildEscalationPlan,
+  CallItem,
+  clientQuestions,
+  formatDecisionQuestion,
+  QuickItem,
+} from "@/lib/ask-plan";
 import { isReversedRange, todayIso, withCurrency } from "@/lib/answers";
 import { readDraft, useDraft } from "@/lib/drafts";
 import { detectSensitiveData, sensitiveNotice } from "@/lib/rules";
 import { ConflictRecord, DecisionView, DerivedProject, Project } from "@/lib/schema";
-import { LAYOUT_SKETCHES } from "@/lib/sketches";
+import { sketchesFor } from "@/lib/sketches";
 import { ClientQuestion } from "@/lib/wire";
+import { useWording } from "./useWording";
 
 type Stage = "send" | "reply" | "call";
 
@@ -303,6 +310,16 @@ export function AskClientView({
   const answeredLinks = project.clientLinks.filter((l) => Boolean(l.submittedAt));
   const callRequestedFromLink = answeredLinks.find((l) => Boolean(l.clientNote));
 
+  // The three sketches that suit this project, by fixed rules.
+  const sketches = useMemo(
+    () =>
+      sketchesFor(
+        project.messages.filter((m) => m.kind !== "call_notes").map((m) => m.rawText),
+        derived.exclusions.map((x) => x.quote).filter(Boolean)
+      ),
+    [project.messages, derived.exclusions]
+  );
+
   // Split quick items between async (Link / WhatsApp) and directly routed to Call Sheet
   const asyncQuickItems = plan.quickItems.filter(
     (q) => !directCallIds.has(q.decision.id)
@@ -341,8 +358,34 @@ export function AskClientView({
   const canDoQuickStage =
     !asyncRoundDone && (asyncQuickItems.length > 0 || hasVisualForAsync);
 
+  // AI only rewords the questions. What is asked was decided above, by rules.
+  const wording = useWording(
+    project.id,
+    plan.quickItems.map((q) => ({
+      decision: q.decision.id,
+      question: q.question.slice(0, 600),
+      quotes: q.decision.quotes.slice(0, 8).map((x) => x.slice(0, 400)),
+    })),
+    aiOn && canDoQuickStage
+  );
+  const wordsFor = (q: QuickItem) => wording.wordsFor(q.decision.id, q.question);
+  const titleOf = (q: QuickItem) =>
+    q.with ? `${q.decision.title} + ${q.with.title.toLowerCase()}` : q.decision.title;
+  /** On the call sheet a joined question becomes its two topics again. */
+  const forCall = (items: QuickItem[], reason: CallItem["reason"]): CallItem[] =>
+    items.flatMap((q) =>
+      [q.decision, ...(q.with ? [q.with] : [])].map((decision) => ({
+        decision,
+        question: q.with ? formatDecisionQuestion(decision, derived) : q.question,
+        reason,
+      }))
+    );
+
   function sendDirectToCall(id: string, title: string) {
+    // Both topics of a joined question go, and each can come back on its own.
+    const both = plan.quickItems.find((q) => q.decision.id === id)?.with;
     onRouteToCall(id, true);
+    if (both) onRouteToCall(both.id, true);
     onToast(`${title} moved to call sheet`);
   }
 
@@ -405,16 +448,8 @@ export function AskClientView({
 
   const stage3Items: CallItem[] = [
     ...plan.callItems,
-    ...directQuickItems.map((q) => ({
-      decision: q.decision,
-      question: q.question,
-      reason: "Direct to call" as const,
-    })),
-    ...asyncQuickItems.map((q) => ({
-      decision: q.decision,
-      question: q.question,
-      reason: "Still open" as const,
-    })),
+    ...forCall(directQuickItems, "Direct to call"),
+    ...forCall(asyncQuickItems, "Still open"),
     ...callSheetVisualItem,
   ];
   const stage3Count = plan.conflictItems.length + stage3Items.length;
@@ -431,21 +466,15 @@ export function AskClientView({
     : 0;
 
   // Ready-to-send WhatsApp / email text — text questions only, never links or app notes
-  const builtMessage = useMemo(() => {
-    const chosen = plan.quickItems.filter(
-      (q) => !directCallIds.has(q.decision.id) && !excludedIds.has(q.decision.id)
-    );
-    if (chosen.length === 0) return "";
-    const lines: string[] = [
-      chosen.length === 1
-        ? "Hi! Before I quote, one quick question:"
-        : `Hi! Before I quote, ${chosen.length} quick questions:`,
-    ];
-    chosen.forEach((q, idx) => {
-      lines.push(`${idx + 1}. ${q.question}`);
-    });
-    return lines.join("\n");
-  }, [plan.quickItems, directCallIds, excludedIds]);
+  const builtMessage =
+    selectedQuick.length === 0
+      ? ""
+      : [
+          selectedQuick.length === 1
+            ? "Hi! Before I quote, one quick question:"
+            : `Hi! Before I quote, ${selectedQuick.length} quick questions:`,
+          ...selectedQuick.map((q, i) => `${i + 1}. ${wordsFor(q)}`),
+        ].join("\n");
 
   async function copyToClipboard(
     text: string,
@@ -469,13 +498,21 @@ export function AskClientView({
   }
 
   async function handleCreateLink() {
-    const ids = selectedQuick.map((q) => q.decision.id).slice(0, 5);
-    if (busy || (ids.length === 0 && !willSendSketches)) return;
+    const chosen = selectedQuick.slice(0, 5);
+    if (busy || (chosen.length === 0 && !willSendSketches)) return;
     setBusy("link");
     let url: string;
     try {
-      const sketchIds = willSendSketches ? LAYOUT_SKETCHES.map((s) => s.id) : [];
-      const rawToken = await onCreateLink(clientQuestions(derived, ids), sketchIds);
+      const questions = chosen.flatMap((q) =>
+        clientQuestions(derived, [q.decision.id]).map((base): ClientQuestion => ({
+          ...base,
+          question: wordsFor(q),
+          ...(q.with
+            ? { title: titleOf(q).slice(0, 80), quickAnswers: [], also: q.with.id }
+            : {}),
+        }))
+      );
+      const rawToken = await onCreateLink(questions, willSendSketches ? sketches.ids : []);
       // The part after "#" is never sent to a server, so the secret stays out of logs.
       url = `${window.location.origin}/c#${rawToken}`;
     } catch {
@@ -940,7 +977,8 @@ export function AskClientView({
 
               {asyncQuickItems.length > 0 && (
                 <ul className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-                  {asyncQuickItems.map(({ decision, question, answerHint }) => {
+                  {asyncQuickItems.map((item) => {
+                    const { decision, answerHint } = item;
                     const included = !excludedIds.has(decision.id);
                     return (
                       <li
@@ -961,20 +999,20 @@ export function AskClientView({
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-2">
                               <span className="text-[13.5px] font-medium text-[var(--text)]">
-                                {decision.title}
+                                {titleOf(item)}
                               </span>
                               <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-sec)]">
                                 {answerHint}
                               </span>
                             </span>
                             <span className="mt-0.5 block text-[13px] leading-snug text-[var(--text-sec)]">
-                              {question}
+                              {wordsFor(item)}
                             </span>
                           </span>
                         </label>
                         <button
                           type="button"
-                          onClick={() => sendDirectToCall(decision.id, decision.title)}
+                          onClick={() => sendDirectToCall(decision.id, titleOf(item))}
                           className="br-press br-btn-ghost mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-dim)]"
                         >
                           <Phone className="h-3 w-3" strokeWidth={1.75} />
@@ -985,6 +1023,19 @@ export function AskClientView({
                     );
                   })}
                 </ul>
+              )}
+
+              {wording.ready && (
+                <p className="mt-2 flex flex-wrap items-center justify-between gap-x-3 text-xs text-[var(--text-dim)]">
+                  {wording.original ? "Original words" : "Worded by AI. Read them before you send."}
+                  <button
+                    type="button"
+                    onClick={() => wording.setOriginal(!wording.original)}
+                    className="br-press min-h-10 px-1 font-medium text-[var(--text-soft)] hover:text-[var(--text)]"
+                  >
+                    {wording.original ? "Use the AI's words" : "Use the original words"}
+                  </button>
+                </p>
               )}
 
               {hasVisualForAsync && plan.visualDecision && (
@@ -1010,7 +1061,7 @@ export function AskClientView({
                         </span>
                       </span>
                       <span className="mt-0.5 block text-xs text-[var(--text-soft)]">
-                        Client picks one closest layout direction inside the link.
+                        {sketches.label ? `Chosen for ${sketches.label}. ` : ""}Client picks one closest layout direction inside the link.
                       </span>
                     </span>
                   </label>

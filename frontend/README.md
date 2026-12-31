@@ -27,6 +27,7 @@ Work is saved in the browser's local storage (`src/lib/storage.ts`, `src/lib/wor
 | Path | What it does |
 |---|---|
 | `/api/read` | Finds phrases in a message with AI |
+| `/api/questions` | Rewords the client's questions with AI |
 | `/api/links/create`, `open`, `answer`, `results`, `delete` | The life of a client link |
 
 All requests go through `src/server/http.ts`, which refuses other websites, wrong shapes and oversized input. Daily limits are in `src/server/limits.ts`. Settings are listed in `.env.example`.

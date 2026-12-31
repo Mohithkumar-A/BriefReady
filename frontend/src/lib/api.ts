@@ -11,6 +11,8 @@ import {
   OpenLinkReply,
   ReadReply,
   ResultsReply,
+  Rewordable,
+  RewordReply,
   Topic,
 } from "./wire";
 
@@ -97,6 +99,15 @@ export async function readText(text: string, topics: Topic[] = []): Promise<Read
   const more = await readMore(text, basic, topics, PATIENCE);
   if (!more) return basic;
   return { source: "ai", findings: [...basic.findings, ...more].sort((a, b) => a.line - b.line) };
+}
+
+/** Friendlier words for the client's questions, by topic. Empty when the AI cannot help. */
+export async function rewordQuestions(questions: Rewordable[]): Promise<Record<string, string>> {
+  try {
+    return (await post("questions", { questions }, RewordReply, 50_000)).words;
+  } catch {
+    return {};
+  }
 }
 
 export const linkApi = {

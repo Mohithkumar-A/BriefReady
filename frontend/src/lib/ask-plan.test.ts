@@ -16,7 +16,8 @@ describe("asking in stages", () => {
       const p = makeProject(text);
       const { quickItems, callItems, conflictItems, visualDecision, totalOpen } = plan(p);
       const ids = [
-        ...[...quickItems, ...callItems].map((q) => q.decision.id),
+        ...quickItems.flatMap((q) => (q.with ? [q.decision.id, q.with.id] : [q.decision.id])),
+        ...callItems.map((q) => q.decision.id),
         ...conflictItems.map((c) => c.decision),
         ...(visualDecision ? [visualDecision.id] : []),
       ].sort();
@@ -44,6 +45,27 @@ describe("asking in stages", () => {
     expect(quickItems).toEqual([]);
     expect(callItems.some((q) => q.decision.id === "budget")).toBe(false);
     expect(callItems.find((q) => q.decision.id === "deadline")?.reason).toBe("Still open");
+  });
+
+  it("joins related topics when there are too many questions, and only then", () => {
+    const few = makeProject(
+      "We need a website with 5 pages by 20 January 2027. Budget is ₹50,000. Dr. Nair will approve."
+    );
+    expect(plan(few).quickItems.some((q) => q.with)).toBe(false);
+    let p = makeProject("Hello");
+    const ask = (id: string) => {
+      p = withChoice(p, { type: "ask_client", decision: id, include: true });
+    };
+    ["goal_audience", "features", "budget", "deadline", "hosting_accounts", "definition_of_done", "approver"].forEach(ask);
+    const { quickItems, callItems, totalOpen } = plan(p);
+    expect(quickItems).toHaveLength(MAX_QUESTIONS);
+    const pairs = quickItems.flatMap((q) => (q.with ? [`${q.decision.id}+${q.with.id}`] : []));
+    expect(pairs.sort()).toEqual(["definition_of_done+approver", "goal_audience+features"]);
+    const covered = quickItems.flatMap((q) => [q.decision.id, ...(q.with ? [q.with.id] : [])]);
+    expect(covered.filter((id) => callItems.some((c) => c.decision.id === id))).toEqual([]);
+    expect(totalOpen).toBe(deriveProject(p).openQuestions.length);
+    p = withChoice(p, { type: "route_to_call", decision: "features", direct: true });
+    expect(plan(p).quickItems.some((q) => q.with?.id === "features")).toBe(false);
   });
 
   it("always gives a question the freelancer chose a place in the message", () => {

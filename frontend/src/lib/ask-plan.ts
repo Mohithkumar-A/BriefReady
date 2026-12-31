@@ -9,6 +9,8 @@ export interface QuickItem {
   decision: DecisionView;
   question: string;
   answerHint: string;
+  /** A closely related topic that this question asks about too. */
+  with?: DecisionView;
 }
 
 export interface CallItem {
@@ -39,6 +41,22 @@ const QUICK_DECISION_HINTS: Record<string, string> = {
   content_owner: "Pick one",
   deliverable: "Short choice",
 };
+
+/**
+ * Topics that can share one question, because both are answered in a few words
+ * of one's own. Budget, dates, page counts and pick-one topics never join:
+ * each has its own answer box.
+ */
+const RELATED: Array<{ topics: [string, string]; question: string }> = [
+  {
+    topics: ["goal_audience", "features"],
+    question: "Who is it for, and what should they be able to do with it?",
+  },
+  {
+    topics: ["definition_of_done", "approver"],
+    question: "What must work for you to call it finished, and who gives the final approval?",
+  },
+];
 
 /** Multi-part decisions better explained out loud when unclear or open. */
 const COMPLEX_DECISIONS = new Set(["definition_of_done", "shop_payment_delivery"]);
@@ -114,10 +132,28 @@ export function buildEscalationPlan(project: Project, derived: DerivedProject): 
   // Questions the freelancer chose while checking always get a place.
   const chosen = candidates.filter((q) => q.decision.queuedForClient);
   const others = candidates.filter((q) => !q.decision.queuedForClient);
-  const room = new Set([...chosen, ...others].slice(0, MAX_QUESTIONS));
-  const quickItems = candidates.filter((q) => room.has(q));
+  // A topic already sent to the call is not brought back inside another question.
+  const onCall = new Map<string, boolean>();
+  for (const c of project.choices) if (c.type === "route_to_call") onCall.set(c.decision, c.direct);
+  let ordered = [...chosen, ...others];
+  for (const { topics, question } of RELATED) {
+    // Joining only makes sense when a question would otherwise be left out.
+    if (ordered.length <= MAX_QUESTIONS) break;
+    const pair = topics.map((id) => ordered.find((q) => q.decision.id === id));
+    const [first, second] = pair;
+    if (!first || !second || topics.some((id) => onCall.get(id))) continue;
+    const joined: QuickItem = {
+      decision: first.decision,
+      with: second.decision,
+      question,
+      answerHint: "Two in one",
+    };
+    ordered = ordered.flatMap((q) => (q === second ? [] : q === first ? [joined] : [q]));
+  }
+  const quickItems = ordered.slice(0, MAX_QUESTIONS);
+  const asked = new Set(quickItems.flatMap((q) => (q.with ? [q.decision.id, q.with.id] : [q.decision.id])));
   for (const q of candidates) {
-    if (!room.has(q)) callItems.push({ decision: q.decision, question: q.question, reason: "Extra" });
+    if (!asked.has(q.decision.id)) callItems.push({ decision: q.decision, question: q.question, reason: "Extra" });
   }
 
   return {
@@ -127,7 +163,7 @@ export function buildEscalationPlan(project: Project, derived: DerivedProject): 
     conflictItems,
     callItems,
     totalOpen:
-      conflictItems.length + quickItems.length + (visualDecision ? 1 : 0) + callItems.length,
+      conflictItems.length + asked.size + (visualDecision ? 1 : 0) + callItems.length,
     hasFollowUpReply,
     hasSubmittedLink: answeredLinks.length > 0,
   };
