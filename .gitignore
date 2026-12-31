@@ -14,6 +14,9 @@
 !.env.example
 
 # Never commit (wins over the allowlist above)
+# Planning notes stay on each computer; only the shared requirements are kept here.
+/docs/*
+!/docs/prd.md
 .env
 .env.*
 !.env.example
