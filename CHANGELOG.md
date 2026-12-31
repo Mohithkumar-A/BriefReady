@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0 (2027-01-01)
+
+- **Waiting is always visible.** While the AI reads, a light passes over the client's words and a note says so until it is done. Buttons that work in the background show a turning ring, a reply being read and a client link being opened show where text will appear, and an open link shows that it is waiting for answers.
+- **Faster AI reading:** three free models stand in for each other, the quickest first, and the app waits longer for its turn when they are busy.
+- **Friendlier questions again:** the AI is asked more firmly to reword, and another model is tried when one only copies.
+- "Sometime in March" stays open instead of counting as a date.
+- Animations stand still for people who ask their device for less motion.
+
 ## 2.3.0 (2027-01-01)
 
 - **A walkthrough on every screen.** The first time a screen opens, the page goes dark and out of focus except for one part at a time, with a short note and an arrow. It can be skipped, and the **?** button at the top shows it again.

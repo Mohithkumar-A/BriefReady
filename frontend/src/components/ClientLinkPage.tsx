@@ -7,7 +7,7 @@ import { clearTabData } from "@/lib/drafts";
 import { hashToken } from "@/lib/storage";
 import { ClientAnswer, OpenedLink } from "@/lib/wire";
 import { ClientPortal } from "./ClientPortal";
-import { CopyButton, StepHeading } from "./ui";
+import { CopyButton, StepHeading, WaitLines } from "./ui";
 
 type State =
   | { status: "loading" | "closed" | "answered" | "offline" }
@@ -49,7 +49,20 @@ export function ClientLinkPage() {
   }, [load]);
 
   if (state.status === "loading") {
-    return <p className="mx-auto max-w-[48rem] text-soft">Opening your questions…</p>;
+    return (
+      <div className="mx-auto max-w-[48rem]">
+        <p role="status" className="mb-6 text-soft">
+          Opening your questions…
+        </p>
+        <WaitLines widths={["100%"]} className="h-1.5" />
+        <div className="mt-8">
+          <WaitLines widths={["82%", "56%"]} className="h-8" />
+        </div>
+        <div className="mt-8">
+          <WaitLines widths={["100%", "100%", "100%"]} className="h-16" />
+        </div>
+      </div>
+    );
   }
 
   if (state.status === "offline") {

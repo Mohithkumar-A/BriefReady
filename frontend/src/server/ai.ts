@@ -4,9 +4,14 @@ import { take, visitor } from "./limits";
 /** Longest wait for one try, and for all tries together. The route allows 45 seconds. */
 const TRY_MS = 25_000;
 const TOTAL_MS = 38_000;
-/** Pauses between tries. Free models are often busy for a moment only. */
-const PAUSES = [600, 1_500, 3_000];
+/**
+ * Pauses between tries. A free model takes one request at a time, so when several
+ * people use the app at once, some have to wait for their turn.
+ */
+const PAUSES = [600, 1_500, 3_000, 4_000, 5_000];
 const PER_VISITOR = 200;
+/** Z.ai's free models, the quickest first. Choosing any of them brings all three, as they are busy at different moments. */
+const FREE_MODELS = ["glm-4.6v-flash", "glm-4.5-flash", "glm-4.7-flash"];
 
 export class AiUnavailable extends Error {}
 
@@ -15,13 +20,13 @@ function settings() {
   const url = new URL(`${base.replace(/\/+$/, "")}/chat/completions`);
   const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
   if (url.protocol !== "https:" && !local) throw new AiUnavailable("insecure address");
+  const main = process.env.AI_MODEL || FREE_MODELS[0];
+  const others = process.env.AI_BACKUP_MODEL ? [process.env.AI_BACKUP_MODEL] : [];
   return {
     url,
     key: process.env.AI_API_KEY ?? "",
-    // A busy model is followed by the other one, then by the first again.
-    models: [process.env.AI_MODEL || "glm-4.5-flash", process.env.AI_BACKUP_MODEL].filter(
-      (m): m is string => Boolean(m)
-    ),
+    // A busy model is followed by the next one, and after the last by the first again.
+    models: [...new Set([...(FREE_MODELS.includes(main) ? FREE_MODELS : [main]), ...others])],
     perDay: Number(process.env.AI_DAILY_CALLS) || 900,
   };
 }
@@ -43,7 +48,8 @@ async function once(
   user: string,
   maxTokens: number,
   plain: boolean,
-  wait: number
+  wait: number,
+  temperature: number
 ): Promise<Try> {
   const { url, key } = settings();
   try {
@@ -59,7 +65,7 @@ async function once(
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        temperature: 0.1,
+        temperature,
         max_tokens: maxTokens,
         stream: false,
         ...(plain ? {} : extras(model)),
@@ -107,7 +113,8 @@ export async function askModel<T>(
   system: string,
   user: string,
   maxTokens: number,
-  check: (reply: unknown) => T | null
+  check: (reply: unknown) => T | null,
+  temperature = 0.1
 ): Promise<T> {
   if (!aiEnabled()) throw new AiUnavailable("off");
   const who = visitor(request);
@@ -123,7 +130,7 @@ export async function askModel<T>(
     }
     const model = models[attempt % models.length];
     const result = await once(
-      model, system, user, maxTokens, refusesExtras.has(model), Math.min(TRY_MS, left)
+      model, system, user, maxTokens, refusesExtras.has(model), Math.min(TRY_MS, left), temperature
     );
     if ("text" in result) {
       const checked = check(jsonIn(result.text));
@@ -135,7 +142,7 @@ export async function askModel<T>(
       if (result.plain) refusesExtras.add(model);
     }
     if (attempt < PAUSES.length) {
-      await new Promise((done) => setTimeout(done, PAUSES[attempt]));
+      await new Promise((done) => setTimeout(done, PAUSES[attempt] * (0.8 + Math.random() * 0.4)));
     }
   }
   throw new AiUnavailable(why);

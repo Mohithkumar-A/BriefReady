@@ -16,7 +16,7 @@ import { amountOf, isReversedRange, todayIso } from "@/lib/answers";
 import { useDraft } from "@/lib/drafts";
 import { ClientAnswer, ClientQuestion } from "@/lib/wire";
 import { SketchWireframe } from "./VisualSketchCard";
-import { StepHeading } from "./ui";
+import { Spinner, StepHeading } from "./ui";
 
 type Card =
   | { kind: "question"; question: ClientQuestion }
@@ -578,7 +578,10 @@ export function ClientPortal({
                   className="btn btn-main min-h-13"
                 >
                   {sending ? (
-                    "Sending…"
+                    <>
+                      <Spinner />
+                      Sending…
+                    </>
                   ) : wantsCall ? (
                     <>
                       <Phone size={18} aria-hidden="true" />

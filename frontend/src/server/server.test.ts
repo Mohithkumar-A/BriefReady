@@ -244,7 +244,7 @@ describe("reading with AI", () => {
     replies = [findings([budget])];
     const r = await call(read, { text, topics: [{ id: "custom:1", title: "Colours" }] });
     expect(r.body).toEqual({ source: "ai", findings: [budget] });
-    expect(asked[0]).toMatchObject({ model: "glm-4.5-flash", auth: "Bearer test-key", thinking: { type: "disabled" } });
+    expect(asked[0]).toMatchObject({ model: "glm-4.6v-flash", auth: "Bearer test-key", thinking: { type: "disabled" } });
     const messages = asked[0].messages as Array<{ role: string; content: string }>;
     expect(messages[0].content).not.toContain("60,000");
     expect(messages[1].content).toContain("custom:1: Colours");
@@ -267,26 +267,49 @@ describe("reading with AI", () => {
   });
 
   it("tries again after a fault or a broken reply, with the other model in turn", async () => {
-    process.env.AI_BACKUP_MODEL = "glm-4.7-flash";
+    process.env.AI_MODEL = "glm-4.7-flash";
     replies = [{ status: 429, body: { error: { code: "1305" } } }, { content: "Sure!" }, {
       content: "```json\n" + findings([budget]).content + "\n```",
     }];
     expect((await call(read, { text, topics: [] })).body.source).toBe("ai");
-    expect(asked.map((a) => a.model)).toEqual(["glm-4.5-flash", "glm-4.7-flash", "glm-4.5-flash"]);
+    expect(asked.map((a) => a.model)).toEqual(["glm-4.6v-flash", "glm-4.5-flash", "glm-4.7-flash"]);
+    delete process.env.AI_MODEL;
+  });
+
+  it("uses only the models that were chosen when they are from another provider", async () => {
+    process.env.AI_MODEL = "other-model";
+    process.env.AI_BACKUP_MODEL = "other-backup";
+    replies = [{ status: 503 }, { status: 503 }, findings([budget])];
+    await call(read, { text, topics: [] });
+    expect(asked.map((a) => a.model)).toEqual(["other-model", "other-backup", "other-model"]);
+    delete process.env.AI_MODEL;
     delete process.env.AI_BACKUP_MODEL;
   });
 
-  it("gives up after four tries and falls back", async () => {
-    replies = Array.from({ length: 5 }, () => ({ status: 503 }));
-    expect((await call(read, { text, topics: [] })).body).toEqual({ source: "basic", findings: [] });
-    expect(replies).toHaveLength(1);
+  it("waits for its turn, gives up after six tries and falls back", async () => {
+    replies = Array.from({ length: 7 }, () => ({ status: 429, body: { error: { code: "1302" } } }));
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      let over = false;
+      const reply = call(read, { text, topics: [] }).finally(() => (over = true));
+      while (!over) {
+        await new Promise((done) => setImmediate(done));
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect((await reply).body).toEqual({ source: "basic", findings: [] });
+      expect(replies).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   }, 15_000);
 
   it("leaves out an option the model refuses", async () => {
+    process.env.AI_MODEL = "glm-4-single";
     replies = [{ status: 400 }, findings([budget])];
     expect((await call(read, { text, topics: [] })).body.source).toBe("ai");
     expect(asked[0]).toHaveProperty("thinking");
     expect(asked[1]).not.toHaveProperty("thinking");
+    delete process.env.AI_MODEL;
   });
 
   it("does not ask again with a wrong key or an empty account", async () => {

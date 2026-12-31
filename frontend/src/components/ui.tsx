@@ -47,6 +47,20 @@ export function Status({ kind }: { kind: StatusKind }) {
   );
 }
 
+/** A turning ring, always beside words that say what is happening. */
+export const Spinner = () => <span className="spin" aria-hidden="true" />;
+
+/** Grey lines in the place of text that is on its way. */
+export function WaitLines({ widths, className = "h-4" }: { widths: string[]; className?: string }) {
+  return (
+    <div aria-hidden="true" className="space-y-3">
+      {widths.map((width, i) => (
+        <div key={i} className={`wait-line ${className}`} style={{ width, animationDelay: `${i * 120}ms` }} />
+      ))}
+    </div>
+  );
+}
+
 /** Moves keyboard and screen-reader focus to a heading when a step opens. */
 export function StepHeading({
   children,

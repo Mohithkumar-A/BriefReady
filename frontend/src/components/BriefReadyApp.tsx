@@ -108,6 +108,8 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastOpen, setToastOpen] = useState(false);
+  /** The project whose message the AI is still reading. */
+  const [readingId, setReadingId] = useState<string | null>(null);
   /** Until when the last notice offers "Undo", which nothing may push away. */
   const undoUntil = useRef(0);
 
@@ -178,7 +180,9 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
       return;
     }
     say("Checked. AI is reading it too…");
+    setReadingId(project.id);
     const more = await readMore(text, basic);
+    setReadingId((id) => (id === project.id ? null : id));
     if (!more) {
       sayQuietly("The AI is busy. Look for anything that was missed.");
       return;
@@ -281,6 +285,7 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
             say={say}
             sayQuietly={sayQuietly}
             aiOn={reader !== null}
+            aiReading={readingId === project.id}
             onGo={go}
           />
         )}
@@ -320,6 +325,7 @@ function OpenProject({
   say,
   sayQuietly,
   aiOn,
+  aiReading,
   onGo,
 }: {
   step: Step;
@@ -328,6 +334,7 @@ function OpenProject({
   sayQuietly: (text: string) => void;
   say: (text: string, undo?: () => void) => void;
   aiOn: boolean;
+  aiReading: boolean;
   onGo: (step: Step) => void;
 }) {
   const actions = useProjectActions(project.id);
@@ -357,6 +364,7 @@ function OpenProject({
         actions={actions}
         say={say}
         aiOn={aiOn}
+        aiReading={aiReading}
         onGo={onGo}
       />
     </div>
@@ -370,6 +378,7 @@ function StepPage({
   actions,
   say,
   aiOn,
+  aiReading,
   onGo,
 }: {
   step: Step;
@@ -378,6 +387,7 @@ function StepPage({
   actions: ProjectActions;
   say: (text: string, undo?: () => void) => void;
   aiOn: boolean;
+  aiReading: boolean;
   onGo: (step: Step) => void;
 }) {
   if (step === "check") {
@@ -386,6 +396,7 @@ function StepPage({
         project={project}
         derived={derived}
         actions={actions}
+        aiReading={aiReading}
         startInList={project.messages.every((m) => m.analyzedMode === "manual_fallback")}
         onAsk={() => onGo("ask")}
         onBrief={() => onGo("brief")}

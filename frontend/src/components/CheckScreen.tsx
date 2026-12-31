@@ -6,6 +6,7 @@ import { RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DecisionView, DerivedProject, Project } from "@/lib/schema";
 import { FullList } from "./FullList";
 import { MessageText } from "./MessageText";
+import { Spinner } from "./ui";
 import { ProjectActions } from "./useProjectActions";
 
 /** Where the walk rests: after the must-haves, or at the very end. */
@@ -35,6 +36,7 @@ export function CheckScreen({
   derived,
   actions,
   startInList,
+  aiReading,
   onAsk,
   onBrief,
   say,
@@ -43,6 +45,8 @@ export function CheckScreen({
   derived: DerivedProject;
   actions: ProjectActions;
   startInList: boolean;
+  /** The AI has not finished with the message yet. */
+  aiReading: boolean;
   onAsk: () => void;
   onBrief: () => void;
   say: (text: string, undo?: () => void) => void;
@@ -242,10 +246,14 @@ export function CheckScreen({
 
       <aside aria-label="What your client wrote" className="max-lg:hidden">
         <div className="sticky top-[52px] max-h-[calc(100dvh-52px)] overflow-y-auto px-6 py-8 xl:px-10" data-tour="words">
-          <p className="mb-4 text-xs text-dim">
-            Click any underlined phrase to jump to that point.
-          </p>
-          <Words project={project} derived={derived} lit={lit} onPick={openRow} />
+          {aiReading ? (
+            <AiReading className="mb-4" />
+          ) : (
+            <p className="mb-4 text-xs text-dim">Click any underlined phrase to jump to that point.</p>
+          )}
+          <div className={aiReading ? "being-read" : undefined}>
+            <Words project={project} derived={derived} lit={lit} onPick={openRow} />
+          </div>
           {blanks > 0 && (
             <div className="mt-7 border-t border-line pt-5">
               <button
@@ -261,7 +269,7 @@ export function CheckScreen({
           )}
         </div>
       </aside>
-      <PhoneWords project={project} derived={derived} lit={lit} hasPoint={current !== null} onPick={openRow} onAskAll={blanks > 0 ? askAll : undefined} />
+      <PhoneWords project={project} derived={derived} lit={lit} hasPoint={current !== null} aiReading={aiReading} onPick={openRow} onAskAll={blanks > 0 ? askAll : undefined} />
 
       <section
         aria-label="The brief so far"
@@ -368,12 +376,23 @@ function Words({
   );
 }
 
+/** The built-in result is already there; this says that more may come. */
+function AiReading({ className = "" }: { className?: string }) {
+  return (
+    <p role="status" className={`flex items-center gap-2 text-xs text-ask ${className}`}>
+      <Spinner />
+      AI is reading it too
+    </p>
+  );
+}
+
 /** On a phone only the sentence that matters now stays above the brief. */
 function PhoneWords({
   project,
   derived,
   lit,
   hasPoint,
+  aiReading,
   onPick,
   onAskAll,
 }: {
@@ -381,6 +400,7 @@ function PhoneWords({
   derived: DerivedProject;
   lit: Set<string>;
   hasPoint: boolean;
+  aiReading: boolean;
   onPick: (decisionId: string) => void;
   onAskAll?: () => void;
 }) {
@@ -424,9 +444,12 @@ function PhoneWords({
           Ask queries to client
         </button>
       )}
-      <button type="button" aria-expanded={whole} onClick={() => setWhole((w) => !w)} className="btn btn-quiet min-h-11 -ml-3 text-note text-ask">
-        {whole ? "Show less" : "Whole message"}
-      </button>
+      <div className="flex items-center justify-between gap-3">
+        <button type="button" aria-expanded={whole} onClick={() => setWhole((w) => !w)} className="btn btn-quiet min-h-11 -ml-3 text-note text-ask">
+          {whole ? "Show less" : "Whole message"}
+        </button>
+        {aiReading && <AiReading />}
+      </div>
     </div>
   );
 }

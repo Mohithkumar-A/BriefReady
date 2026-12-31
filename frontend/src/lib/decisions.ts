@@ -349,6 +349,7 @@ export const TENTATIVE_PATTERNS = [
   /\bworth\s+it\b/i,
   /\bphase\s*2\b/i,
   /\beventually\b/i,
+  /\bsome\s?time\s+(?:in|around|next|this|during|after)\b/i,
   /\bnot\s+sure\b/i,
   /\bunsure\b/i,
   /\bwish\b/i,

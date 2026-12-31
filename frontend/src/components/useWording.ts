@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { rewordQuestions } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import { Rewordable } from "@/lib/wire";
@@ -19,12 +19,16 @@ export function useWording(projectId: string, questions: Rewordable[], on: boole
   const [saved, setSaved] = useDraft<Saved>(`${projectId}.words`, {});
   const [original, setOriginal] = useDraft(`${projectId}.originalWords`, false);
   const wanted = JSON.stringify(questions);
+  /** The questions the AI could not help with, so nobody waits for them. */
+  const [given, setGiven] = useState<string | null>(null);
 
   useEffect(() => {
     if (!on || wanted === "[]" || saved.for === wanted) return;
     let current = true;
     void rewordQuestions(JSON.parse(wanted) as Rewordable[]).then((words) => {
-      if (current && Object.keys(words).length > 0) setSaved({ for: wanted, words });
+      if (!current) return;
+      if (Object.keys(words).length > 0) setSaved({ for: wanted, words });
+      else setGiven(wanted);
     });
     return () => {
       current = false;
@@ -33,6 +37,7 @@ export function useWording(projectId: string, questions: Rewordable[], on: boole
 
   const words = saved.for === wanted ? saved.words ?? {} : {};
   return {
+    waiting: on && wanted !== "[]" && saved.for !== wanted && given !== wanted,
     ready: Object.keys(words).length > 0,
     original,
     setOriginal,

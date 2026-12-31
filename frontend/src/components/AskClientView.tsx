@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
 import { notesForPoints, Reading } from "@/lib/api";
+import { Spinner, WaitLines } from "./ui";
 import { Walkthrough } from "./Walkthrough";
 import {
   buildEscalationPlan,
@@ -729,7 +730,10 @@ export function AskClientView({
                 Answered
               </span>
             ) : (
-              <span className="text-[var(--text-dim)]">Waiting</span>
+              <span className="inline-flex items-center gap-1.5 text-[var(--text-sec)]">
+                <span className="wait-dot" aria-hidden="true" />
+                Waiting for answers
+              </span>
             )}
             {link.clientNote && (
               <span
@@ -1026,6 +1030,13 @@ export function AskClientView({
                 </ul>
               )}
 
+              {wording.waiting && (
+                <p role="status" className="mt-2 flex min-h-10 items-center gap-2 text-xs text-[var(--text-dim)]">
+                  <Spinner />
+                  AI is making these questions friendlier. You can already send them.
+                </p>
+              )}
+
               {wording.ready && (
                 <p className="mt-2 flex flex-wrap items-center justify-between gap-x-3 text-xs text-[var(--text-dim)]">
                   {wording.original ? "Original words" : "Worded by AI. Read them before you send."}
@@ -1091,7 +1102,7 @@ export function AskClientView({
                   disabled={busy === "link" || (selectedQuick.length === 0 && !willSendSketches)}
                   className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-45"
                 >
-                  <Link2 className="h-4 w-4" strokeWidth={2} />
+                  {busy === "link" ? <Spinner /> : <Link2 className="h-4 w-4" strokeWidth={2} />}
                   {busy === "link" ? "Creating…" : "Create client link"}
                 </button>
 
@@ -1494,9 +1505,17 @@ export function AskClientView({
                     className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-40"
                   >
                     {busy === "reply" ? "Checking…" : "Check reply"}
-                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                    {busy === "reply" ? <Spinner /> : <ArrowRight className="h-4 w-4" strokeWidth={2} />}
                   </button>
                 </div>
+                {busy === "reply" && (
+                  <div className="mt-5 border-t border-[var(--border)] pt-5">
+                    <p role="status" className="mb-4 text-[13px] text-[var(--text-sec)]">
+                      Reading the reply. This can take a few seconds.
+                    </p>
+                    <WaitLines widths={["46%", "78%", "62%"]} />
+                  </div>
+                )}
               </form>
             </section>
           )}
@@ -1850,7 +1869,7 @@ export function AskClientView({
                     data-tour="save-call"
                     className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-45"
                   >
-                    <Check className="h-4 w-4" strokeWidth={2.25} />
+                    {busy === "call" ? <Spinner /> : <Check className="h-4 w-4" strokeWidth={2.25} />}
                     {busy === "call" ? "Reading your notes…" : "Validate & update brief"}
                   </button>
                 </div>

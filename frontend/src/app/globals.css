@@ -1069,6 +1069,92 @@ dialog.overlay[open]::backdrop {
   transition: transform 380ms var(--ease-in-out);
 }
 
+/* Waiting always moves: a ring in buttons, grey lines where text will appear, a
+   gold light over words that are being read, and a dot for an awaited answer. */
+.spin {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 1.05em;
+  height: 1.05em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 760ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.wait-line {
+  border-radius: 6px;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0.06) 38%, rgba(217, 191, 133, 0.2) 50%, rgba(255, 255, 255, 0.06) 62%)
+    0 0 / 220% 100%;
+  animation: wait-line 1.5s linear infinite;
+}
+
+@keyframes wait-line {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.being-read {
+  position: relative;
+}
+
+.being-read::after {
+  content: "";
+  position: absolute;
+  inset: 0 -0.75rem;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(217, 191, 133, 0.17) 70%, rgba(217, 191, 133, 0.42) 99%, transparent) 0 0 / 100%
+    7rem no-repeat;
+  animation: being-read 2.8s var(--ease-in-out) infinite;
+}
+
+@keyframes being-read {
+  from {
+    background-position: 0 -7rem;
+  }
+  to {
+    background-position: 0 calc(100% + 7rem);
+  }
+}
+
+.wait-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent-light);
+  animation: wait-dot 1.5s var(--ease-in-out) infinite alternate;
+}
+
+@keyframes wait-dot {
+  from {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin,
+  .wait-line,
+  .wait-dot,
+  .being-read::after {
+    animation: none !important;
+  }
+
+  .being-read::after {
+    display: none;
+  }
+}
+
 /* On a phone every button is tall enough for a finger. */
 @layer components {
   @media (max-width: 639px) {

@@ -41,6 +41,7 @@ describe("a no is never a yes", () => {
 describe("doubt, questions and remarks about others stay open", () => {
   it.each([
     "We may need online booking.",
+    "We want a blog sometime next year.",
     "I am considering a blog.",
     "Online booking can wait.",
     "We need a blog after launch.",
