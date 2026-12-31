@@ -33,31 +33,70 @@ async function post<S extends z.ZodType>(
   return reply.parse(await response.json());
 }
 
-export type Reading = { findings: Array<FindingInput & { start?: number }>; source: "ai" | "basic" };
+type Found = FindingInput & { start?: number };
+export type Reading = { findings: Found[]; source: "ai" | "basic" };
 
-/** How many of these phrases are really in the text, by the app's own rules. */
-export function linesFound(text: string, findings: Reading["findings"]): Set<number> {
-  const message = { id: "", rawText: text } as Message;
-  return new Set(ingestFindingInputs(findings, message, "ai", () => "").stored.map((f) => f.line));
+const asMessage = (text: string) => ({ id: "", rawText: text }) as Message;
+
+/** The lines on which these phrases really are, by the app's own rules. */
+export function linesFound(text: string, findings: Found[]): Set<number> {
+  return new Set(ingestFindingInputs(findings, asMessage(text), "ai", () => "").stored.map((f) => f.line));
+}
+
+/** The built-in reader: at once, without a connection, always the same result. */
+export function readBasic(text: string): Reading {
+  return { source: "basic", findings: extractFindingsLocally(text) };
 }
 
 /**
- * Reads a message with AI, or with the built-in word lists when the AI cannot
- * be used. It never fails: the person always gets a result to work with.
+ * What the AI found beyond the built-in reader. Where both found the same
+ * words, the built-in reader's exact phrase stays.
  */
-export async function readText(text: string, topics: Topic[] = []): Promise<Reading> {
-  const basic = (): Reading => ({ source: "basic", findings: extractFindingsLocally(text) });
+export function addedByAi(text: string, basic: Found[], ai: Found[]): Found[] {
+  const place = (f: Found) =>
+    ingestFindingInputs([f], asMessage(text), "ai", () => "").stored[0] ?? null;
+  const taken = basic.flatMap((f) => place(f) ?? []);
+  return ai.filter((f) => {
+    const at = place(f);
+    if (!at) return false;
+    const known = taken.some(
+      (t) =>
+        t.line === at.line &&
+        t.startOffset < at.endOffset &&
+        t.endOffset > at.startOffset &&
+        (t.decision === at.decision || at.reading === "ruled_out")
+    );
+    if (!known) taken.push(at);
+    return !known;
+  });
+}
+
+/** Asks the AI. Null when it cannot be used, for whatever reason. */
+export async function readMore(
+  text: string,
+  basic: Reading,
+  topics: Topic[] = [],
+  wait = 50_000
+): Promise<Found[] | null> {
   // Text with a password or card number does not leave this browser.
-  if (detectSensitiveData(text).length > 0) return basic();
+  if (detectSensitiveData(text).length > 0) return null;
   try {
-    const reply = await post("read", { text, topics }, ReadReply, 50_000);
-    if (reply.source === "basic") return basic();
-    // An empty reading of a message in which the word lists find something is a miss.
-    if (linesFound(text, reply.findings).size === 0 && basic().findings.length > 0) return basic();
-    return reply;
+    const reply = await post("read", { text, topics }, ReadReply, wait);
+    return reply.source === "ai" ? addedByAi(text, basic.findings, reply.findings) : null;
   } catch {
-    return basic();
+    return null;
   }
+}
+
+/** Someone is watching a button here, so a busy AI is not waited for any longer. */
+const PATIENCE = 20_000;
+
+/** Both readers together. It never fails: at worst it is the built-in reader alone. */
+export async function readText(text: string, topics: Topic[] = []): Promise<Reading> {
+  const basic = readBasic(text);
+  const more = await readMore(text, basic, topics, PATIENCE);
+  if (!more) return basic;
+  return { source: "ai", findings: [...basic.findings, ...more].sort((a, b) => a.line - b.line) };
 }
 
 export const linkApi = {

@@ -50,7 +50,10 @@ const answers = [{ decision: "budget", text: "₹50,000" }];
 let ai: Server;
 let replies: Array<{ status?: number; content?: string; body?: object }> = [];
 let asked: Array<Record<string, unknown>> = [];
-const findings = (list: object[]) => ({ content: JSON.stringify({ findings: list }) });
+const MARK: Record<string, string> = { stated: "s", vague: "v", ruled_out: "n" };
+type F = { line: number; quote: string; decision: string; reading: string };
+const short = (list: F[]) => ({ f: list.map((x) => [x.line, x.quote, x.decision, MARK[x.reading]]) });
+const findings = (list: F[]) => ({ content: JSON.stringify(short(list)) });
 
 beforeAll(async () => {
   process.env.LOCAL_DATABASE = "memory://";
@@ -215,30 +218,40 @@ describe("reading with AI", () => {
     expect(asked[0]).toMatchObject({ model: "glm-4.5-flash", auth: "Bearer test-key", thinking: { type: "disabled" } });
     const messages = asked[0].messages as Array<{ role: string; content: string }>;
     expect(messages[0].content).not.toContain("60,000");
-    expect(JSON.parse(messages[1].content).topics).toContainEqual({ id: "custom:1", about: "Colours" });
+    expect(messages[1].content).toContain("custom:1: Colours");
+    expect(messages[1].content).toContain("2| Budget is ₹60,000, maybe more.");
   });
 
   it("throws away invented quotes and unknown topics, and mends a wrong line number", () => {
     const topics = new Set(["budget", "deadline"]);
-    const check = (list: object[]) => checkFindings({ findings: list }, text, topics);
+    const check = (list: F[]) => checkFindings(short(list), text, topics);
     expect(check([budget, { ...budget, quote: "₹90,000" }])).toEqual([budget]);
     expect(check([budget, { ...budget, decision: "status" }])).toEqual([budget]);
     expect(check([{ ...budget, line: 1 }])).toEqual([budget]);
-    expect(check([budget, budget, { nonsense: true }])).toEqual([budget]);
+    expect(check([budget, budget])).toEqual([budget]);
+    expect(checkFindings({ f: [["the line itself", "₹60,000", "budget", "?"], 7, []] }, text, topics)).toEqual([
+      { ...budget, reading: "vague" },
+    ]);
     expect(check([{ ...budget, quote: "invented" }])).toBeNull();
     expect(check([])).toEqual([]);
     expect(checkFindings("no", text, topics)).toBeNull();
   });
 
-  it("tries once more after a fault or a broken reply, then falls back", async () => {
-    replies = [{ status: 500 }, findings([budget])];
+  it("tries again after a fault or a broken reply, with the other model in turn", async () => {
+    process.env.AI_BACKUP_MODEL = "glm-4.7-flash";
+    replies = [{ status: 429, body: { error: { code: "1305" } } }, { content: "Sure!" }, {
+      content: "```json\n" + findings([budget]).content + "\n```",
+    }];
     expect((await call(read, { text, topics: [] })).body.source).toBe("ai");
-    replies = [{ content: "Sure! Here you go" }, { content: "```json\n" + findings([budget]).content + "\n```" }];
-    expect((await call(read, { text, topics: [] })).body.source).toBe("ai");
-    replies = [{ status: 503 }, { status: 503 }, findings([budget])];
+    expect(asked.map((a) => a.model)).toEqual(["glm-4.5-flash", "glm-4.7-flash", "glm-4.5-flash"]);
+    delete process.env.AI_BACKUP_MODEL;
+  });
+
+  it("gives up after four tries and falls back", async () => {
+    replies = Array.from({ length: 5 }, () => ({ status: 503 }));
     expect((await call(read, { text, topics: [] })).body).toEqual({ source: "basic", findings: [] });
     expect(replies).toHaveLength(1);
-  });
+  }, 15_000);
 
   it("leaves out an option the model refuses", async () => {
     replies = [{ status: 400 }, findings([budget])];
@@ -275,7 +288,7 @@ describe("reading with AI", () => {
   });
 
   it("writes none of the message to the log", async () => {
-    replies = [{ status: 500 }, { status: 500 }];
+    replies = [{ status: 401 }];
     await call(read, { text, topics: [] });
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/60,000|clinic|test-key/);
   });

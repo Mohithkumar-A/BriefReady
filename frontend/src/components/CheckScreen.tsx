@@ -213,6 +213,16 @@ export function CheckScreen({
     />
   );
 
+  /** Puts every open question on the client's list and goes there. */
+  function askAll() {
+    const pending = order.filter((d) => isOpen(d) && !d.queuedForClient);
+    if (pending.length > 0) {
+      actions.askAllClient(pending.map((d) => d.id));
+      say(`Added ${count(pending.length, "question")} for your client`);
+    }
+    onAsk();
+  }
+
   return (
     <div className="lg:grid lg:grid-cols-[37%_minmax(0,1fr)]">
       <h1 className="sr-only">Check the message</h1>
@@ -227,14 +237,7 @@ export function CheckScreen({
             <div className="mt-7 border-t border-line pt-5">
               <button
                 type="button"
-                onClick={() => {
-                  const pending = order.filter((d) => isOpen(d) && !d.queuedForClient);
-                  if (pending.length > 0) {
-                    actions.askAllClient(pending.map((d) => d.id));
-                    say(`Added ${count(pending.length, "question")} for your client`);
-                  }
-                  onAsk();
-                }}
+                onClick={askAll}
                 className="btn btn-second min-h-11 w-full justify-center gap-2 px-4 text-sm whitespace-nowrap"
               >
                 <MessageCircleQuestionMark size={16} aria-hidden="true" />
@@ -244,7 +247,7 @@ export function CheckScreen({
           )}
         </div>
       </aside>
-      <PhoneWords project={project} derived={derived} lit={lit} hasPoint={current !== null} onPick={openRow} />
+      <PhoneWords project={project} derived={derived} lit={lit} hasPoint={current !== null} onPick={openRow} onAskAll={blanks > 0 ? askAll : undefined} />
 
       <section
         aria-label="The brief so far"
@@ -358,12 +361,14 @@ function PhoneWords({
   lit,
   hasPoint,
   onPick,
+  onAskAll,
 }: {
   project: Project;
   derived: DerivedProject;
   lit: Set<string>;
   hasPoint: boolean;
   onPick: (decisionId: string) => void;
+  onAskAll?: () => void;
 }) {
   const [whole, setWhole] = useState(false);
   const lines = project.messages.flatMap((m) =>
@@ -399,6 +404,12 @@ function PhoneWords({
           <p>{hasPoint ? "Your client did not mention this." : "You have been through the whole message."}</p>
         )}
       </div>
+      {whole && onAskAll && (
+        <button type="button" onClick={onAskAll} className="btn btn-second mt-3 min-h-11 w-full gap-2 text-sm">
+          <MessageCircleQuestionMark size={16} aria-hidden="true" />
+          Ask queries to client
+        </button>
+      )}
       <button type="button" aria-expanded={whole} onClick={() => setWhole((w) => !w)} className="btn btn-quiet min-h-11 -ml-3 text-note text-ask">
         {whole ? "Show less" : "Whole message"}
       </button>

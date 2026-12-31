@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyClientAnswers } from "@/components/useProjectActions";
+import { addFindings, applyClientAnswers } from "@/components/useProjectActions";
 import { readText } from "./api";
 import { buildEscalationPlan } from "./ask-plan";
 import { deriveProject } from "./derive";
@@ -111,10 +111,38 @@ describe("reading a message", () => {
   const reply = (body: object, ok = true) =>
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok, json: async () => body })));
 
-  it("uses the AI's phrases when they are really in the text", async () => {
-    const f = { line: 1, quote: "₹60,000", decision: "budget", reading: "stated", label: "₹60,000" };
-    reply({ source: "ai", findings: [f] });
-    expect(await readText(text)).toEqual({ source: "ai", findings: [f] });
+  const say = (quote: string, decision: string, reading = "stated") => ({
+    line: 1, quote, decision, reading, label: quote,
+  });
+
+  it("adds what the word lists missed, and keeps their exact phrases", async () => {
+    reply({
+      source: "ai",
+      findings: [
+        say("Budget is ₹60,000", "budget"),
+        say("Need a clinic", "goal_audience"),
+        say("an invented quote", "deadline"),
+      ],
+    });
+    const r = await readText(text);
+    expect(r.source).toBe("ai");
+    expect(r.findings.map((f) => f.quote)).toEqual(
+      expect.arrayContaining(["clinic website", "₹60,000", "Need a clinic"])
+    );
+    expect(r.findings.map((f) => f.quote)).not.toContain("Budget is ₹60,000");
+    expect(r.findings.map((f) => f.quote)).not.toContain("an invented quote");
+  });
+
+  it("does not let a phrase found later undo an answer already given", () => {
+    const p = open();
+    const id = p.messages[0].id;
+    workspace.update((s) => ({
+      ...s,
+      projects: [withChoice(p, { type: "edit_brief_line", decision: "deliverable", text: "An app" })],
+    }));
+    expect(addFindings(p.id, id, [{ ...say("website", "deliverable"), reading: "stated" }])).toBe(1);
+    expect(decision(deriveProject(saved()), "deliverable")).toMatchObject({ briefLine: "An app", conflict: null });
+    expect(addFindings("gone", id, [])).toBeNull();
   });
 
   it("falls back to the word lists on any failure or empty result", async () => {
@@ -122,7 +150,6 @@ describe("reading a message", () => {
       () => reply({}, false),
       () => reply({ nonsense: 1 }),
       () => reply({ source: "basic", findings: [] }),
-      () => reply({ source: "ai", findings: [] }),
       () => vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("offline")))),
     ];
     for (const fail of failures) {

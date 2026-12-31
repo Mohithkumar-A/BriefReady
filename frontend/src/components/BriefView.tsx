@@ -18,6 +18,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBriefMarkdown } from "@/lib/format";
 import { htmlToMarkdown, sanitizeHtml } from "@/lib/html";
+import { valuesDisagree } from "@/lib/rules";
 import { BriefSection, DecisionView, DerivedProject, Project } from "@/lib/schema";
 
 /** What a field shows on paper, where it wraps like ordinary text. */
@@ -200,6 +201,14 @@ function BriefFieldRow({
         ? d.briefLine
         : "";
 
+  // Said while typing: a number or date that goes against every one of the client's.
+  const againstClient =
+    !isConflict &&
+    d.sourceBadge !== "Confirmed by the client" &&
+    value.trim() !== "" &&
+    d.quotes.length > 0 &&
+    d.quotes.every((q) => valuesDisagree(d.id, value, q));
+
   const placeholder = isConflict
     ? `Pick final answer ("${d.conflict!.findingA.quote}" vs "${d.conflict!.findingB.quote}")`
     : traitSummary
@@ -250,6 +259,11 @@ function BriefFieldRow({
           {isConflict && d.conflict && (
             <span style={{ color: "var(--doc-danger)" }}>
               Conflict — both quotes kept: &ldquo;{d.conflict.findingA.quote}&rdquo; (L{d.conflict.findingA.line}) vs &ldquo;{d.conflict.findingB.quote}&rdquo; (L{d.conflict.findingB.line})
+            </span>
+          )}
+          {againstClient && (
+            <span role="status" className="font-medium" style={{ color: "var(--doc-danger)" }}>
+              Your client said something else
             </span>
           )}
           {!isConflict && d.quotes.length > 0 && (

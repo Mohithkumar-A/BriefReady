@@ -6,7 +6,7 @@ import { buildProject } from "@/lib/project";
 import { DerivedProject, Project, WorkspaceStoreSchema } from "@/lib/schema";
 import { downloadTextFile, mergeImported } from "@/lib/storage";
 import { workspace } from "@/lib/workspace";
-import { linkApi, readText } from "@/lib/api";
+import { linkApi, readBasic, readMore } from "@/lib/api";
 import { clearTabData } from "@/lib/drafts";
 import { AppHeader, Step } from "./AppHeader";
 import { AskClientView } from "./AskClientView";
@@ -14,9 +14,8 @@ import { BriefView } from "./BriefView";
 import { CheckScreen } from "./CheckScreen";
 import { IntakeComposer } from "./IntakeComposer";
 import { useClientAnswers } from "./useClientAnswers";
-import { ProjectActions, useProjectActions } from "./useProjectActions";
+import { addFindings, ProjectActions, useProjectActions } from "./useProjectActions";
 
-const BASIC_READER = "Checked with the basic reader. Look for anything it missed.";
 const MAX_FILE_BYTES = 5_000_000;
 
 /**
@@ -108,9 +107,8 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastOpen, setToastOpen] = useState(false);
-  const [reading, setReading] = useState(false);
-  /** Goes up when another project is opened, so a late reading does not interrupt it. */
-  const turn = useRef(0);
+  /** Until when the last notice offers "Undo", which nothing may push away. */
+  const undoUntil = useRef(0);
 
   const project = store.projects.find((p) => p.id === store.activeProjectId) ?? null;
   const derived = useMemo(() => (project ? deriveProject(project) : null), [project]);
@@ -120,19 +118,18 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
     setToast({ text, undo });
     setToastOpen(true);
     clearTimeout(timer.current);
+    undoUntil.current = undo ? Date.now() + 6000 : 0;
     timer.current = setTimeout(() => setToastOpen(false), undo ? 6000 : 2600);
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   /** Moving on by hand also puts away the last notice. */
   const go = useCallback((to: Step) => {
-    turn.current++;
     setToastOpen(false);
     goTo(to);
   }, []);
 
   async function openFile(file: File) {
-    turn.current++;
     if (file.size > MAX_FILE_BYTES) {
       say("This file is too large to be a BriefReady project");
       return;
@@ -156,14 +153,32 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
     }
   }
 
+  /** For news that nobody asked for: it waits until "Undo" is gone. */
+  function sayQuietly(text: string) {
+    const wait = undoUntil.current - Date.now();
+    if (wait > 0) setTimeout(() => sayQuietly(text), wait + 200);
+    else say(text);
+  }
+
+  /** The built-in reader's result shows at once. The AI adds what was missed. */
   async function startReading(text: string, isDesignWork: boolean) {
-    const mine = ++turn.current;
-    setReading(true);
-    const result = await readText(text);
-    setReading(false);
-    if (mine !== turn.current) return;
-    addProject(buildProject(text, { isDesignWork, reading: result }));
-    if (reader && result.source === "basic") say(BASIC_READER);
+    const basic = readBasic(text);
+    const project = buildProject(text, { isDesignWork, reading: basic });
+    addProject(project);
+    if (!reader) return;
+    say("Checked. AI is reading it too…");
+    const more = await readMore(text, basic);
+    if (!more) {
+      sayQuietly("The AI is busy. Look for anything that was missed.");
+      return;
+    }
+    const added = addFindings(project.id, project.messages[0].id, more);
+    if (added === null) return;
+    sayQuietly(
+      added === 0
+        ? "AI read it too. Nothing was missed."
+        : `AI found ${added} more ${added === 1 ? "point" : "points"}`
+    );
   }
 
   function deleteProject(id: string) {
@@ -202,8 +217,7 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
           requestAnimationFrame(() => document.getElementById("briefready-request-input")?.focus());
         }}
         onOpenProject={(id) => {
-          turn.current++;
-          openProject(id);
+                openProject(id);
         }}
         onOpenFile={() => fileRef.current?.click()}
         onSaveFile={() => project && saveFile(project)}
@@ -233,13 +247,12 @@ export function BriefReadyApp({ reader }: { reader: string | null }) {
       <main className="flex-1">
         {step === "start" || !project || !derived ? (
           <IntakeComposer
-            isAnalyzing={reading}
+            isAnalyzing={false}
             reader={reader}
             corruptedRaw={damagedRaw}
             onAnalyze={(text, options) => void startReading(text, options.isDesignWork)}
             onLoadSample={(sample) => {
-              turn.current++;
-              addProject(buildProject(sample.text, { sample }));
+                        addProject(buildProject(sample.text, { sample }));
             }}
             onImportFile={(file) => void openFile(file)}
             onDownloadCorrupted={() =>

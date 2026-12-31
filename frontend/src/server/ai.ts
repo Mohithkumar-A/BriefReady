@@ -1,9 +1,12 @@
 import "server-only";
 import { take, visitor } from "./limits";
 
-/** Longest wait for one try. Two tries and a pause fit in the route's 45 seconds. */
-const TRY_MS = 20_000;
-const PER_VISITOR = 100;
+/** Longest wait for one try, and for all tries together. The route allows 45 seconds. */
+const TRY_MS = 25_000;
+const TOTAL_MS = 38_000;
+/** Pauses between tries. Free models are often busy for a moment only. */
+const PAUSES = [600, 1_500, 3_000];
+const PER_VISITOR = 200;
 
 export class AiUnavailable extends Error {}
 
@@ -15,8 +18,11 @@ function settings() {
   return {
     url,
     key: process.env.AI_API_KEY ?? "",
-    model: process.env.AI_MODEL || "glm-4.5-flash",
-    perDay: Number(process.env.AI_DAILY_CALLS) || 500,
+    // A busy model is followed by the other one, then by the first again.
+    models: [process.env.AI_MODEL || "glm-4.5-flash", process.env.AI_BACKUP_MODEL].filter(
+      (m): m is string => Boolean(m)
+    ),
+    perDay: Number(process.env.AI_DAILY_CALLS) || 900,
   };
 }
 
@@ -31,14 +37,21 @@ function extras(model: string): object {
 
 type Try = { text: string } | { retry: boolean; plain?: boolean; why: string };
 
-async function once(system: string, user: string, maxTokens: number, plain: boolean): Promise<Try> {
-  const { url, key, model } = settings();
+async function once(
+  model: string,
+  system: string,
+  user: string,
+  maxTokens: number,
+  plain: boolean,
+  wait: number
+): Promise<Try> {
+  const { url, key } = settings();
   try {
     const response = await fetch(url, {
       method: "POST",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(TRY_MS),
+      signal: AbortSignal.timeout(wait),
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
       body: JSON.stringify({
         model,
@@ -86,8 +99,8 @@ export function jsonIn(text: string): unknown {
 }
 
 /**
- * Asks the model and checks its reply. One more try after a passing fault or a
- * reply of the wrong shape, then it gives up and the caller uses plain rules.
+ * Asks the model and checks its reply. It tries again after a passing fault or
+ * a reply of the wrong shape, and gives up when the time is used.
  */
 export async function askModel<T>(
   request: Request,
@@ -98,24 +111,32 @@ export async function askModel<T>(
 ): Promise<T> {
   if (!aiEnabled()) throw new AiUnavailable("off");
   const who = visitor(request);
-  const { perDay } = settings();
-  let plain = false;
+  const { perDay, models } = settings();
+  const started = Date.now();
+  const refusesExtras = new Set<string>();
   let why = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt <= PAUSES.length; attempt++) {
+    const left = TOTAL_MS - (Date.now() - started);
+    if (left < 4_000) break;
     if (!(await take(`ai:${who}`, PER_VISITOR)) || !(await take("ai", perDay))) {
       throw new AiUnavailable("daily limit");
     }
-    const result = await once(system, user, maxTokens, plain);
+    const model = models[attempt % models.length];
+    const result = await once(
+      model, system, user, maxTokens, refusesExtras.has(model), Math.min(TRY_MS, left)
+    );
     if ("text" in result) {
       const checked = check(jsonIn(result.text));
       if (checked !== null) return checked;
       why = "wrong shape";
-      continue;
+    } else {
+      why = result.why;
+      if (!result.retry) break;
+      if (result.plain) refusesExtras.add(model);
     }
-    why = result.why;
-    if (!result.retry) break;
-    plain ||= Boolean(result.plain);
-    if (attempt === 0) await new Promise((done) => setTimeout(done, 500));
+    if (attempt < PAUSES.length) {
+      await new Promise((done) => setTimeout(done, PAUSES[attempt]));
+    }
   }
   throw new AiUnavailable(why);
 }

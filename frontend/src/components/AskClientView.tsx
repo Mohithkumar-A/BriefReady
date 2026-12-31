@@ -544,7 +544,7 @@ export function AskClientView({
     setClearedQuickIds(new Set());
     onToast(
       aiOn && reading.source === "basic"
-        ? "Checked with the basic reader. Look for anything it missed."
+        ? "The AI is busy. Look for anything that was missed."
         : "Reply checked — review the updates below"
     );
   }

@@ -44,6 +44,29 @@ function choose(projectId: string, ...choices: NewChoice[]): void {
 }
 
 /**
+ * Adds phrases found later to a message. They carry the message's own time, so
+ * an answer given in the meantime still stands. Null when the project is gone.
+ */
+export function addFindings(
+  projectId: string,
+  messageId: string,
+  found: Reading["findings"]
+): number | null {
+  const message = workspace
+    .getSnapshot()
+    .store.projects.find((p) => p.id === projectId)
+    ?.messages.find((m) => m.id === messageId);
+  if (!message) return null;
+  const { stored } = ingestFindingInputs(found, message, "ai", () => makeId("f"), message.createdAt);
+  change(projectId, (p) => ({
+    ...p,
+    messages: p.messages.map((m) => (m.id === messageId ? { ...m, analyzedMode: "api" } : m)),
+    findings: [...p.findings, ...stored],
+  }));
+  return stored.length;
+}
+
+/**
  * Puts a client's answers into the project, once. Questions they skipped go to
  * the call sheet when they asked for a call. False when there is nothing to do.
  */

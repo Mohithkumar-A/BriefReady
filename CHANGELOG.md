@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0 (2026-12-31)
+
+- **Two readers together.** The built-in reader shows its result at once. The AI reads in the background and adds what was missed, without undoing an answer already given.
+- When the AI model is busy, the server tries a second one before giving up.
+- The AI also reads messages that mix English with Hindi or Tamil.
+- `npm run eval` measures the reading on 24 made-up messages with known answers.
+- **Brief:** a number or date that goes against the client's words is pointed out while typing.
+- **Phones:** "Ask queries to client" is also under "Whole message".
+
 ## 2.0.0 (2026-12-31)
 
 BriefReady now has a server.
