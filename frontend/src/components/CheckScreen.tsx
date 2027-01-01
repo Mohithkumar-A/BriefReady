@@ -259,7 +259,6 @@ export function CheckScreen({
               <button
                 type="button"
                 onClick={askAll}
-                data-tour="ask-all"
                 className="btn btn-second min-h-11 w-full justify-center gap-2 px-4 text-sm whitespace-nowrap"
               >
                 <MessageCircleQuestionMark size={16} aria-hidden="true" />
@@ -278,7 +277,7 @@ export function CheckScreen({
         <div className="mx-auto max-w-[52rem]">
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
             <h2 className="min-w-0 text-title font-semibold tracking-[-0.02em] break-words">{project.title}</h2>
-            <div data-tour="left" className="-mr-2.5 flex flex-wrap items-center gap-1 max-sm:-ml-0 max-sm:w-full max-sm:justify-between">
+            <div className="-mr-2.5 flex flex-wrap items-center gap-1 max-sm:-ml-0 max-sm:w-full max-sm:justify-between">
               <p aria-live="polite" className="font-medium whitespace-nowrap text-ink-soft tabular-nums">
                 {blanks === 0 ? "No blanks left" : `${count(blanks, "blank")} left`}
               </p>
@@ -648,7 +647,7 @@ function OpenBlank({
         </button>
       </form>
 
-      <div data-tour="point-more" className="mt-2 -mx-2 flex flex-wrap items-center sm:-mx-2.5">
+      <div className="mt-2 -mx-2 flex flex-wrap items-center sm:-mx-2.5">
         {!first && (
           <button type="button" onClick={onBack} className="btn btn-plain max-sm:px-2">
             Back

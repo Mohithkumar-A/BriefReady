@@ -440,10 +440,6 @@ function StepPage({
       onReopen={(decision) => actions.setStatus(decision, "unclear")}
       onToggleChecklist={actions.tick}
       onAddChecklistItem={actions.addTask}
-      onExportJson={() => {
-        saveFile(project);
-        say("Project saved as a file");
-      }}
       onPaperStyle={(paperStyle) => actions.updateDetails({ paperStyle })}
       onOpenAsk={() => onGo("ask")}
       onToast={say}

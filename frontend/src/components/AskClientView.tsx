@@ -980,7 +980,7 @@ export function AskClientView({
               </div>
 
               {asyncQuickItems.length > 0 && (
-                <ul data-tour="questions" className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+                <ul className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
                   {asyncQuickItems.map((item) => {
                     const { decision, answerHint } = item;
                     const included = !excludedIds.has(decision.id);
@@ -1017,7 +1017,6 @@ export function AskClientView({
                         <button
                           type="button"
                           onClick={() => sendDirectToCall(decision.id, titleOf(item))}
-                          data-tour="to-call"
                           className="br-press br-btn-ghost mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 max-sm:-my-2 max-sm:min-h-11 max-sm:px-3 text-[11.5px] font-medium whitespace-nowrap text-[var(--text-dim)]"
                         >
                           <Phone className="h-3 w-3" strokeWidth={1.75} />
@@ -1251,7 +1250,6 @@ export function AskClientView({
             <button
               type="button"
               onClick={() => goStage("reply")}
-              data-tour="got-reply"
               className={`br-press inline-flex items-center gap-2 rounded-[9px] px-5 py-2.5 text-[13.5px] font-semibold ${
                 hasSentFirstAsk
                   ? "bg-[#f5f5f4] text-[#08080a] hover:bg-white"
@@ -1272,7 +1270,7 @@ export function AskClientView({
         <div key="stage-reply" className={`${stageClass} br-no-print space-y-4`}>
           {/* Compact paper quick-check — shown FIRST when the client has answered */}
           {(replySnapshot || answeredLinks.length > 0) && touchedDecisions.length > 0 && (
-            <section data-tour="quick-check" className="on-paper br-view-enter rounded-[14px] bg-paper p-5 text-ink sm:p-6">
+            <section className="on-paper br-view-enter rounded-[14px] bg-paper p-5 text-ink sm:p-6">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ink-line pb-3">
                 <div>
                   <h2 className="text-[17px] font-semibold tracking-[-0.015em]">
@@ -1422,7 +1420,6 @@ export function AskClientView({
                 <button
                   type="button"
                   onClick={() => (allSettled ? onGoToBrief() : goStage("call"))}
-                  data-tour="to-sheet"
                   className="btn btn-ink min-h-12 px-5"
                 >
                   {allSettled ? "Open final brief" : "See what's left for a call"}
@@ -1494,7 +1491,6 @@ export function AskClientView({
                   <button
                     type="button"
                     onClick={() => goStage("call")}
-                    data-tour="to-sheet"
                     className="br-press min-h-10 text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text)]"
                   >
                     Skip to call sheet →
@@ -1839,7 +1835,6 @@ export function AskClientView({
                   </p>
                   <textarea
                     id="call-extra-details"
-                    data-tour="call-notes"
                     value={extraCallDetails}
                     onChange={(e) => setExtraCallDetails(e.target.value)}
                     rows={2}
@@ -1866,7 +1861,6 @@ export function AskClientView({
                   <button
                     type="submit"
                     disabled={busy === "call" || callWarnings.length > 0}
-                    data-tour="save-call"
                     className="br-press br-btn-primary inline-flex items-center gap-2 rounded-[9px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a] disabled:opacity-45"
                   >
                     {busy === "call" ? <Spinner /> : <Check className="h-4 w-4" strokeWidth={2.25} />}
@@ -2136,7 +2130,6 @@ function VisualScopeSummary({
   return (
     <section
       aria-label="Scope progress summary"
-      data-tour="settled"
       className="br-no-print rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">

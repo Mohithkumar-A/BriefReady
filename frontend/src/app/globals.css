@@ -1074,6 +1074,20 @@ dialog.overlay[open]::backdrop {
   transition: transform 380ms var(--ease-in-out);
 }
 
+.walkthrough-note.is-pair {
+  width: min(38rem, calc(100vw - 24px));
+}
+/* On a very short phone the longest note shrinks, so its buttons stay in sight. */
+@media (max-width: 479px) and (max-height: 640px) {
+  .walkthrough-note.is-pair {
+    padding: 0.75rem;
+  }
+  .walkthrough-note.is-pair #walkthrough-text {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+  }
+}
+
 /* Waiting always moves: a ring in buttons, grey lines where text will appear, a
    gold light over words that are being read, and a dot for an awaited answer. */
 .spin {

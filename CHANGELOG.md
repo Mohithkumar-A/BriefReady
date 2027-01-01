@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.0 (2027-01-01)
+
+- **Templates sit beside the brief.** Choose one of the six looks, a colour, a background and a logo, and the brief on the screen changes at once. On phones they open from the bottom. The separate step before printing is gone.
+- **Export as PDF** is one button at the far right and goes straight to the print window.
+- **Add deliverable and Add section** are smaller, centred buttons where the new part will appear. Add section now sits just above the approvals.
+- **Shorter walkthroughs:** one step for Paste, two for Check, three for Ask, one for the reply, one for the call sheet and two for the brief. The last Ask step explains the client link and the copied message side by side.
+- Removed: the JSON export on the brief, and the dark page, which the Midnight template replaces.
+- The Cream template's small text is easier to read.
+
 ## 2.5.0 (2027-01-01)
 
 - **Save the brief in six looks:** Classic, Cream, Midnight, Bold cover, Side panel and Letter. "Print / PDF" opens a new step that shows the real A4 pages. Choose one of five colours and four backgrounds, add your own logo, and leave out what the client does not need. The choice is kept with the project.

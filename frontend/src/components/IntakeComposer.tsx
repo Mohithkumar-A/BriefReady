@@ -167,7 +167,6 @@ export function IntakeComposer({
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                data-tour="import"
                 className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-sec)]"
               >
                 <FileUp className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -177,7 +176,6 @@ export function IntakeComposer({
               <button
                 type="submit"
                 disabled={isAnalyzing}
-                data-tour="go"
                 className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-4 py-2 text-[13px] font-semibold text-[#08080a] disabled:opacity-60"
               >
                 {isAnalyzing ? "Checking…" : "Check request"}

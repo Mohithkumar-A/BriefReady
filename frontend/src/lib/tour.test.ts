@@ -18,10 +18,10 @@ describe("the walkthrough", () => {
         for (let y = 56; y < view.height - 40; y += 61) {
           for (const [w, h] of [[60, 40], [300, 120], [view.width - 20, 60], [view.width - 20, view.height]]) {
             const part = { left: x, top: y, right: Math.min(x + w, view.width - 4), bottom: Math.min(y + h, view.height - 4) };
-            const { side, left, top, hole } = placeNote(part, note, view);
+            const { side, left, top, hole, tucked } = placeNote(part, note, view, (x + y) % 2 === 0);
             const box = { left, top, right: left + note.width, bottom: top + note.height };
             expect(box.left >= 0 && box.top >= 0 && box.right <= view.width && box.bottom <= view.height).toBe(true);
-            if (side !== "over") expect(overlap(box, hole)).toBe(false);
+            if (side !== "over" && !tucked) expect(overlap(box, hole)).toBe(false);
           }
         }
       }
@@ -42,10 +42,18 @@ describe("the walkthrough", () => {
     expect(arrowPath("below", { left: 90, top: 80, right: 200, bottom: 120 }, { left: 60, top: 180, ...note })).not.toMatch(/NaN/);
   });
 
+  it("draws the arrow outside a part that lies below a note beside it", () => {
+    const path = arrowPath("right", { left: 270, top: 470, right: 1000, bottom: 560 }, { left: 930, top: 117, ...note });
+    const xs = path.match(/^M(\S+) \S+ Q(\S+) \S+ (\S+)/)!.slice(1).map(Number);
+    for (const x of xs) expect(x).toBeGreaterThan(1000);
+  });
+
   it("explains every screen in short notes", () => {
     for (const { steps } of Object.values(TOURS)) {
       expect(steps.length).toBeLessThanOrEqual(7);
-      for (const s of steps) expect(s.text.split(" ").length).toBeLessThanOrEqual(26);
+      for (const s of steps) {
+        for (const text of [s.text ?? "", ...(s.pair ?? []).map((p) => p.text)]) expect(text.split(" ").length).toBeLessThanOrEqual(36);
+      }
     }
   });
 });

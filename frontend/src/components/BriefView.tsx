@@ -5,14 +5,12 @@ import {
   Bold,
   Check,
   Copy,
-  Download,
   Italic,
   List,
   MessageSquare,
-  Moon,
+  Palette,
   Plus,
-  Printer,
-  Sun,
+  FileDown,
   Trash2,
 } from "lucide-react";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +18,10 @@ import { atAGlance, BRIEF_SECTIONS, clientIsSpeaking, formatBriefMarkdown, saysT
 import { formatFor, htmlToLine, htmlToMarkdown, sanitizeHtml } from "@/lib/html";
 import { valuesDisagree } from "@/lib/rules";
 import { BriefSection, DecisionView, DerivedProject, PaperStyle, Project } from "@/lib/schema";
-import { ExportStudio } from "./ExportStudio";
+import { readLogo } from "@/lib/logo";
+import { ACCENTS, DEFAULT_STYLE } from "@/lib/paper";
+import { PrintedBrief } from "./PrintedBrief";
+import { TemplatePanel } from "./TemplatePanel";
 
 /** What a field shows on paper, where it wraps like ordinary text. */
 function PrintedText({
@@ -59,9 +60,12 @@ function GrowingField({
   className = "",
   style,
   printEmpty = "",
+  look,
   ...rest
 }: {
   value: string;
+  /** Changes when the size of the letters may have changed. */
+  look?: string;
   onChange: (v: string) => void;
   onCommit: () => void;
   /** What paper shows while the field is empty. Hints for typing never print. */
@@ -77,7 +81,7 @@ function GrowingField({
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, []);
-  useEffect(fit, [fit, value]);
+  useLayoutEffect(fit, [fit, value, look]);
   useSaveOnLeave(onCommit);
   useEffect(() => {
     // The width changes with the window and on paper, so the height must too.
@@ -220,6 +224,10 @@ function RichLine({
   );
 }
 
+/** Where something can be added: small, and in the middle of the sheet. */
+const ADD_ROW =
+  "br-no-print mx-auto flex min-h-10 w-full max-w-[17.5rem] items-center gap-2 rounded-[7px] px-3 py-1.5 max-sm:min-h-11 sm:w-2/5 sm:min-w-[16.5rem]";
+
 const FORMATS = [
   { command: "bold", label: "Bold", Icon: Bold },
   { command: "italic", label: "Italic", Icon: Italic },
@@ -356,15 +364,21 @@ function RichEditable({
   );
 }
 
+/** Any size of picture, already checked and made small. */
+// eslint-disable-next-line @next/next/no-img-element
+const SheetLogo = ({ src }: { src: string }) => <img src={src} alt="" className="doc-logo" />;
+
 /** The name a professional expects, and beside it what it means. */
 function SectionHeading({ n }: { n: number }) {
   const { title, plain } = BRIEF_SECTIONS[n - 1];
   return (
     <h2
-      className="flex flex-wrap items-baseline gap-x-2 text-[12.5px] font-semibold tracking-[0.05em] uppercase"
+      className="doc-heading flex flex-wrap items-baseline gap-x-2 text-[12.5px] font-semibold tracking-[0.05em] uppercase"
       style={{ color: "var(--doc-text-dim)" }}
     >
-      {n}. {title}
+      <span>
+        <span className="doc-number">{n}.</span> {title}
+      </span>
       <span className="text-[13px] font-normal tracking-normal normal-case">{plain}</span>
     </h2>
   );
@@ -434,7 +448,6 @@ function BriefFieldRow({
 
   return (
     <div
-      data-tour={isConfirmed ? "line" : "line-open"}
       className="br-keep-together grid grid-cols-1 gap-1 rounded-[6px] px-2.5 py-2.5 transition-colors duration-150 sm:grid-cols-[185px_minmax(0,1fr)] sm:items-baseline sm:gap-5"
       style={{
         borderTop: isFirst ? "none" : "1px solid var(--doc-border)",
@@ -471,7 +484,8 @@ function BriefFieldRow({
 
         {/* Quiet inline evidence & attribution right under the value */}
         <div
-          className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-1 text-[11.5px]"
+          data-open={isOpen}
+          className="doc-note mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-1 text-[11.5px]"
           style={{ color: "var(--doc-text-dim)" }}
         >
           {isConflict && d.conflict && (
@@ -570,7 +584,6 @@ export function BriefView({
   onReopen,
   onToggleChecklist,
   onAddChecklistItem,
-  onExportJson,
   onPaperStyle,
   onOpenAsk,
   onToast,
@@ -591,19 +604,22 @@ export function BriefView({
   onReopen: (decisionId: string) => void;
   onToggleChecklist: (itemId: string, checked: boolean) => void;
   onAddChecklistItem: (label: string) => void;
-  onExportJson: () => void;
   onPaperStyle: (style: PaperStyle) => void;
   onOpenAsk: () => void;
   onToast: (msg: string) => void;
 }) {
-  const [surface, setSurface] = useState<"paper" | "dark">("paper");
   const [editingTitle, setEditingTitle] = useState(project.title);
   const [clientName, setClientName] = useState(project.clientName ?? "");
   const [preparedBy, setPreparedBy] = useState(project.preparedBy ?? "");
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
   const [newCheckItem, setNewCheckItem] = useState("");
   const [copied, setCopied] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const look = project.paperStyle ?? DEFAULT_STYLE;
+  const accent = ACCENTS.find((a) => a.id === look.accent) ?? ACCENTS[0];
+  const [logo, setLogo] = useState(readLogo);
+  // Beside the brief when there is room for both, one tap away when there is not.
+  const [templatesOpen, setTemplatesOpen] = useState(() => window.innerWidth >= 1180);
+  const templatesButton = useRef<HTMLButtonElement>(null);
   const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
 
   const customSections: BriefSection[] = useMemo(
@@ -755,42 +771,28 @@ export function BriefView({
   return (
     <div className="flex min-h-[calc(100vh-52px)] flex-col bg-[#070709]">
       <h1 className="sr-only">The brief</h1>
-      {exporting && (
-        <ExportStudio project={project} derived={derived} onStyle={onPaperStyle} onClose={() => setExporting(false)} />
-      )}
+      <PrintedBrief project={project} derived={derived} style={look} logo={logo} />
       {/* Calm, spacious action bar with BIG, obvious buttons for first-time judges */}
       <div data-tour-bar className="br-no-print z-30 border-b border-[var(--border)] bg-[var(--bg-rail)]/95 backdrop-blur-sm md:sticky md:top-[52px]">
         <div className="mx-auto flex max-w-[1040px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Left: simple insert + minimal text formatting + Paper/Dark */}
-          <div data-tour="edit-tools" className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleAddSection}
-              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-medium text-[var(--text)]"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2} />
-              Add section
-            </button>
-
+          {/* Left: minimal text formatting + templates */}
+          <div className="flex flex-wrap items-center gap-2">
             <FormatButtons onToast={onToast} />
 
             <button
+              ref={templatesButton}
               type="button"
-              onClick={() => setSurface((s) => (s === "paper" ? "dark" : "paper"))}
-              aria-label={`Switch to ${surface === "paper" ? "dark" : "paper"} page`}
-              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-[13px] text-[var(--text-sec)] max-sm:min-w-11 max-sm:justify-center"
+              aria-expanded={templatesOpen}
+              aria-controls="templates"
+              onClick={() => setTemplatesOpen((o) => !o)}
+              className={`br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border px-3.5 py-2 text-[13px] font-medium ${
+                templatesOpen
+                  ? "border-[var(--accent-ring)] bg-[var(--accent-soft)] text-[var(--accent-light)]"
+                  : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)]"
+              }`}
             >
-              {surface === "paper" ? (
-                <>
-                  <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span className="hidden sm:inline">Dark page</span>
-                </>
-              ) : (
-                <>
-                  <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span className="hidden sm:inline">Paper page</span>
-                </>
-              )}
+              <Palette className="h-4 w-4" strokeWidth={1.75} />
+              Templates
             </button>
           </div>
 
@@ -809,28 +811,8 @@ export function BriefView({
 
             <button
               type="button"
-              onClick={onExportJson}
-              aria-label="Export"
-              className="br-press br-btn-ghost inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[13px] font-medium text-[var(--text-sec)] max-sm:min-w-11 max-sm:justify-center"
-            >
-              <Download className="h-4 w-4" strokeWidth={1.75} />
-              <span className="hidden sm:inline">Export</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setExporting(true)}
-              title="Pick a look, then print or save as a PDF"
-              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13.5px] font-medium text-[var(--text)]"
-            >
-              <Printer className="h-4 w-4" strokeWidth={1.75} />
-              Print / PDF
-            </button>
-
-            <button
-              type="button"
               onClick={handleCopyBrief}
-              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2 text-[13.5px] font-semibold text-[#08080a]"
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[13.5px] font-medium text-[var(--text)]"
             >
               {copied ? (
                 <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
@@ -839,23 +821,38 @@ export function BriefView({
               )}
               {copied ? "Copied!" : "Copy Brief"}
             </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              title="Save the brief as a PDF, or print it, in the template you see"
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2 text-[13.5px] font-semibold text-[#08080a]"
+            >
+              <FileDown className="h-4 w-4" strokeWidth={2} />
+              Export as PDF
+            </button>
           </div>
         </div>
       </div>
 
       {/* Centered Floating Printable Brief */}
-      <div className="br-studio-canvas flex flex-1 justify-center px-3 py-7 sm:px-6 sm:py-10">
+      <div className="br-studio-canvas flex flex-1 justify-center gap-6 px-3 py-7 sm:px-6 sm:py-10">
         <article
-          className={`br-doc-sheet br-print-sheet w-full max-w-[820px] ${
-            surface === "paper" ? "br-doc-paper" : "br-doc-dark"
+          data-tour="sheet"
+          className={`br-doc-sheet br-print-sheet relative w-full max-w-[820px] ${
+            look.template === "midnight" ? "br-doc-dark" : "br-doc-paper"
+          } sheet-${look.template} sheet-bg-${look.background} ${
+            look.quotes ? "" : "sheet-hide-quotes"
           } rounded-[10px] border px-6 py-8 sm:px-14 sm:py-12`}
+          style={{ "--pa-deep": accent.deep, "--pa-light": accent.light } as React.CSSProperties}
         >
           {/* Document header: Project Brief & Scope of Work */}
           <header
-            className="pb-6"
+            className="doc-header pb-6"
             style={{ borderBottom: "1px solid var(--doc-border-strong)" }}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+            {logo && look.template !== "panel" && <SheetLogo src={logo} />}
+            <div className="doc-top flex flex-wrap items-center justify-between gap-2 text-[12px]">
               <span
                 className="font-semibold tracking-[0.06em] uppercase"
                 style={{ color: "var(--doc-text-dim)" }}
@@ -893,6 +890,7 @@ export function BriefView({
               value={editingTitle}
               aria-label="Project brief title"
               name="brief-title"
+              look={look.template}
               onChange={setEditingTitle}
               onCommit={() => {
                 const t = editingTitle.trim();
@@ -904,7 +902,9 @@ export function BriefView({
             />
 
             {/* Authentic freelance brief metadata row */}
-            <div className="mt-5 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-3">
+            <div className="doc-meta">
+            {logo && look.template === "panel" && <SheetLogo src={logo} />}
+            <div className="doc-facts mt-5 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-3">
               <div>
                 <label
                   htmlFor="brief-client"
@@ -964,12 +964,12 @@ export function BriefView({
                 </p>
               </div>
             </div>
+            </div>
           </header>
 
           <section
-            data-tour="glance"
             aria-label="At a glance"
-            className="br-keep-together mt-6 rounded-[8px] px-3.5 py-3 text-[14px] leading-relaxed"
+            className="doc-glance br-keep-together mt-6 rounded-[8px] px-3.5 py-3 text-[14px] leading-relaxed"
             style={{ backgroundColor: "var(--doc-surface)", color: "var(--doc-text-soft)" }}
           >
             <p>
@@ -1043,7 +1043,7 @@ export function BriefView({
           </section>
 
           {/* 3. Out of Scope (Exclusions) — ONLY explicitly ruled-out items */}
-          <section data-tour="excluded" className="mt-9">
+          <section className="mt-9">
             <SectionHeading n={3} />
             {derived.exclusions.length === 0 ? (
               <p
@@ -1110,7 +1110,7 @@ export function BriefView({
           )}
 
           {/* 6. Deliverables Checklist — concrete handover items only */}
-          <section data-tour="checklist" className="mt-9">
+          <section hidden={!look.checklist} className="mt-9">
             <div className="flex items-center justify-between gap-2">
               <SectionHeading n={6} />
               <span
@@ -1155,7 +1155,7 @@ export function BriefView({
 
             <form
               onSubmit={handleAddCheck}
-              className="br-no-print mt-2.5 flex items-center gap-2 rounded-[7px] px-2 py-1.5"
+              className={`${ADD_ROW} mt-4`}
               style={{ backgroundColor: "var(--doc-surface)" }}
             >
               <Plus className="h-4 w-4 shrink-0" style={{ color: "var(--doc-text-dim)" }} strokeWidth={1.75} />
@@ -1252,10 +1252,20 @@ export function BriefView({
             </div>
           </details>
 
+          <button
+            type="button"
+            onClick={handleAddSection}
+            className={`${ADD_ROW} mt-10 cursor-pointer text-left text-[13.5px] transition-colors hover:text-[var(--doc-text)]`}
+            style={{ backgroundColor: "var(--doc-surface)", color: "var(--doc-text-dim)" }}
+          >
+            <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            Add section
+          </button>
+
           {/* Client & Freelancer Sign-Off Block (authentic closing for printable PDF) */}
           <footer
-            data-tour="sign"
-            className="mt-12 grid grid-cols-1 gap-8 pt-7 sm:grid-cols-2"
+            hidden={!look.signatures}
+            className={`${look.signatures ? "grid" : ""} mt-12 grid-cols-1 gap-8 pt-7 sm:grid-cols-2`}
             style={{ borderTop: "1px solid var(--doc-border-strong)" }}
           >
             <div>
@@ -1300,6 +1310,20 @@ export function BriefView({
             </div>
           </footer>
         </article>
+        {templatesOpen && (
+          <TemplatePanel
+            project={project}
+            derived={derived}
+            style={look}
+            logo={logo}
+            onStyle={onPaperStyle}
+            onLogo={setLogo}
+            onClose={() => {
+              setTemplatesOpen(false);
+              templatesButton.current?.focus();
+            }}
+          />
+        )}
       </div>
 
       {/* Bottom big-button navigation bar for first-time clarity */}
@@ -1317,16 +1341,8 @@ export function BriefView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setExporting(true)}
-              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-[13.5px] font-medium text-[var(--text)]"
-            >
-              <Printer className="h-4 w-4" strokeWidth={1.75} />
-              Print / Save PDF
-            </button>
-            <button
-              type="button"
               onClick={handleCopyBrief}
-              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a]"
+              className="br-press br-btn-subtle inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-[13.5px] font-medium text-[var(--text)]"
             >
               {copied ? (
                 <Check className="br-check-pop h-4 w-4" strokeWidth={2.25} />
@@ -1334,6 +1350,14 @@ export function BriefView({
                 <Copy className="h-4 w-4" strokeWidth={2} />
               )}
               {copied ? "Copied!" : "Copy Brief"}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="br-press br-btn-primary inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--accent)] px-5 py-2.5 text-[13.5px] font-semibold text-[#08080a]"
+            >
+              <FileDown className="h-4 w-4" strokeWidth={2} />
+              Export as PDF
             </button>
           </div>
         </div>

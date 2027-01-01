@@ -5,8 +5,8 @@ import { DecisionView, DerivedProject, PaperStyle, Project } from "./schema";
 
 /** The looks a brief can be saved in. What each one draws is in paper.css. */
 export const TEMPLATES = [
-  { id: "classic", name: "Classic", hint: "Clean and white" },
   { id: "cream", name: "Cream", hint: "Warm paper" },
+  { id: "classic", name: "Classic", hint: "Clean and white" },
   { id: "midnight", name: "Midnight", hint: "Dark pages" },
   { id: "cover", name: "Bold cover", hint: "A full-colour first page" },
   { id: "panel", name: "Side panel", hint: "A coloured strip" },
@@ -15,7 +15,7 @@ export const TEMPLATES = [
 
 /** `deep` is for light paper and filled areas, `light` for dark pages. */
 export const ACCENTS = [
-  { id: "gold", name: "Gold", deep: "#80652a", light: "#d9bf85" },
+  { id: "gold", name: "Gold", deep: "#775d25", light: "#d9bf85" },
   { id: "navy", name: "Navy", deep: "#1f3f6e", light: "#9dbce8" },
   { id: "green", name: "Green", deep: "#17583f", light: "#86d1ae" },
   { id: "wine", name: "Wine", deep: "#7c2339", light: "#eca3b2" },
@@ -30,7 +30,7 @@ export const BACKGROUNDS = [
 ] as const;
 
 export const DEFAULT_STYLE: PaperStyle = {
-  template: "classic",
+  template: "cream",
   accent: "gold",
   background: "plain",
   quotes: true,

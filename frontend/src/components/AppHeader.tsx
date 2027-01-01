@@ -50,7 +50,7 @@ export function AppHeader({
           <span className="hidden sm:inline">BriefReady</span>
         </button>
 
-        <nav aria-label="Steps" data-tour="steps" className="shrink-0">
+        <nav aria-label="Steps" className="shrink-0">
           <ol className="relative grid h-full grid-cols-4">
             {STEPS.map((s) => {
               const open = s.key === "start" || project !== null;

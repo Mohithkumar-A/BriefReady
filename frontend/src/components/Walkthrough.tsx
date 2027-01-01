@@ -8,15 +8,27 @@ const REPLAY = "briefready:walkthrough";
 /** Shows the walkthrough of the open screen again. */
 export const showWalkthrough = () => window.dispatchEvent(new Event(REPLAY));
 
-function findPart(at: string[]): HTMLElement | null {
+/** What a step points at: everything it names, or only the first it finds. */
+function findParts({ at, together }: TourStep): HTMLElement[] {
+  const found: HTMLElement[] = [];
   for (const selector of at) {
     const part = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
     });
-    if (part) return part;
+    if (part) found.push(part);
+    if (part && !together) break;
   }
-  return null;
+  return found;
+}
+
+function around(boxes: Box[]): Box {
+  return {
+    left: Math.min(...boxes.map((b) => b.left)),
+    top: Math.min(...boxes.map((b) => b.top)),
+    right: Math.max(...boxes.map((b) => b.right)),
+    bottom: Math.max(...boxes.map((b) => b.bottom)),
+  };
 }
 
 /** Bars that stay at the top while the page scrolls cover whatever is under them. */
@@ -57,7 +69,8 @@ function columnOf(part: HTMLElement): HTMLElement | null {
 }
 
 /** Brings a part into view with room for the note beside it. */
-function bringIntoView(part: HTMLElement, noteHeight: number) {
+function bringIntoView(parts: HTMLElement[], noteHeight: number) {
+  const part = parts[0];
   const column = columnOf(part);
   if (column) {
     column.scrollTo({
@@ -65,14 +78,19 @@ function bringIntoView(part: HTMLElement, noteHeight: number) {
       behavior: "instant",
     });
   }
-  const r = part.getBoundingClientRect();
+  const all = around(parts.map((p) => p.getBoundingClientRect()));
+  const r = { ...all, width: all.right - all.left, height: all.bottom - all.top };
   const top = coveredTop(part);
   const room = noteHeight + 84;
   const seen = r.top >= top + PAD && r.bottom <= window.innerHeight - PAD;
   const beside = window.innerWidth - r.width > 860;
   if (seen && (beside || r.top - top >= room || window.innerHeight - r.bottom >= room)) return;
   const free = window.innerHeight - top - r.height - room;
-  window.scrollBy({ top: r.top - top - 16 - Math.max(0, free / 2), behavior: "instant" });
+  const down = r.top - top - 16 - Math.max(0, free / 2);
+  const most = document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+  // At the foot of a page the part goes low on the screen, with the note above it.
+  const low = window.innerHeight - r.height - 24;
+  window.scrollBy({ top: down > most + 1 && low >= noteHeight + 84 ? r.top - low : down, behavior: "instant" });
 }
 
 /**
@@ -86,7 +104,7 @@ export function Walkthrough({ screen }: { screen: Screen }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const coverRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const arrowRef = useRef<SVGPathElement>(null);
+  const arrowRef = useRef<SVGGElement>(null);
   const noteRef = useRef<HTMLDivElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
   /** Where the page and its column stood before, to put them back. */
@@ -103,9 +121,9 @@ export function Walkthrough({ screen }: { screen: Screen }) {
         if (!byHand) timer = setTimeout(() => open(false), 500);
         return;
       }
-      const here = TOURS[screen].steps.filter((s) => findPart(s.at));
+      const here = TOURS[screen].steps.filter((s) => findParts(s).length > 0);
       if (here.length === 0) return;
-      const column = here.map((s) => columnOf(findPart(s.at)!)).find((c) => c !== null) ?? null;
+      const column = here.map((s) => columnOf(findParts(s)[0])).find((c) => c !== null) ?? null;
       placeRef.current = { page: window.scrollY, column, top: column?.scrollTop ?? 0 };
       setAt(0);
       setSteps(here);
@@ -153,20 +171,21 @@ export function Walkthrough({ screen }: { screen: Screen }) {
     let brought = false;
     const follow = () => {
       frame = requestAnimationFrame(follow);
-      const part = findPart(step.at);
+      const parts = findParts(step);
       const note = noteRef.current;
-      if (!part || !note || !coverRef.current || !frameRef.current || !arrowRef.current) return;
+      if (parts.length === 0 || !note || !coverRef.current || !frameRef.current || !arrowRef.current) return;
       const size = { width: note.offsetWidth, height: note.offsetHeight };
       if (!brought) {
         brought = true;
-        bringIntoView(part, size.height);
+        bringIntoView(parts, size.height);
       }
-      const seen = windowOn(part, step.flush ? 0 : PAD);
+      const boxes = parts.map((part) => windowOn(part, step.flush ? 0 : PAD));
+      const seen = around(boxes);
       const view = { width: window.innerWidth, height: window.innerHeight };
-      const now = [...Object.values(seen), ...Object.values(size), ...Object.values(view)].map(Math.round).join();
+      const now = [...boxes.flatMap((b) => Object.values(b)), ...Object.values(size), ...Object.values(view)].map(Math.round).join();
       if (now === before) return;
       before = now;
-      const { hole, ...spot } = placeNote(seen, size, view);
+      const { hole, ...spot } = placeNote(seen, size, view, step.together);
       coverRef.current.style.clipPath = `path(evenodd, "${coverPath(hole, view)}")`;
       Object.assign(frameRef.current.style, {
         left: `${hole.left}px`,
@@ -175,7 +194,13 @@ export function Walkthrough({ screen }: { screen: Screen }) {
         height: `${hole.bottom - hole.top}px`,
       });
       note.style.transform = `translate(${Math.round(spot.left)}px, ${Math.round(spot.top)}px)`;
-      arrowRef.current.setAttribute("d", arrowPath(spot.side, hole, { ...spot, ...size }));
+      // One arrow to each part that can be seen, unless one would cross the other.
+      const beside = spot.side === "left" || spot.side === "right";
+      const stacked = boxes.some((b, i) => i > 0 && b.left < boxes[0].right && b.right > boxes[0].left);
+      const targets = boxes.length > 1 && (beside || !stacked) ? boxes.map((b) => ({ ...b, bottom: Math.min(b.bottom, hole.bottom) })).filter((b) => b.bottom - b.top > 24) : [hole];
+      Array.from(arrowRef.current.children).forEach((path, n) =>
+        path.setAttribute("d", targets[n] ? arrowPath(spot.side, targets[n], { ...spot, ...size }) : "")
+      );
     };
     follow();
     return () => cancelAnimationFrame(frame);
@@ -201,19 +226,34 @@ export function Walkthrough({ screen }: { screen: Screen }) {
       <div ref={coverRef} className="walkthrough-cover" />
       <div ref={frameRef} className="walkthrough-frame" onClick={next} />
       <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
-        <path key={at} ref={arrowRef} className="walkthrough-arrow" pathLength={1} />
+        <g key={at} ref={arrowRef}>
+          {step.at.map((name) => (
+            <path key={name} className="walkthrough-arrow" pathLength={1} />
+          ))}
+        </g>
       </svg>
-      <div ref={noteRef} className="walkthrough-note">
+      <div ref={noteRef} className={`walkthrough-note ${step.pair ? "is-pair" : ""}`}>
         <p className="text-note font-medium text-ink-ask">
-          {TOURS[screen].name} · {at + 1} of {steps.length}
+          {TOURS[screen].name}
+          {steps.length > 1 && ` · ${at + 1} of ${steps.length}`}
         </p>
         <div aria-live="polite">
           <h2 id="walkthrough-title" className="mt-1 text-lead leading-snug font-semibold tracking-[-0.01em]">
             {step.title}
           </h2>
-          <p id="walkthrough-text" className="mt-1 leading-normal text-[#46464c]">
-            {step.text}
-          </p>
+          <div id="walkthrough-text" className="mt-1 leading-normal text-[#46464c]">
+            {step.text && <p>{step.text}</p>}
+            {step.pair && (
+              <div className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+                {step.pair.map((p) => (
+                  <div key={p.title}>
+                    <h3 className="font-semibold text-ink">{p.title}</h3>
+                    <p className="mt-0.5">{p.text}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
         <div className="mt-3 flex items-center justify-between gap-2">
           {last ? (
